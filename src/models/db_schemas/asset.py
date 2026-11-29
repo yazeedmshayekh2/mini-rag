@@ -29,6 +29,8 @@ class Asset(BaseModel):
 
     asset_index_started_at: Optional[datetime] = None
 
+    asset_content_hash: Optional[str] = None  # sha256 of the file bytes
+
     INDEXES: ClassVar[List[IndexModel]] = [
         IndexModel(
             [
@@ -44,5 +46,14 @@ class Asset(BaseModel):
             ],
             name="asset_project_id_name_idx_1",
             unique=True,
+        ),
+        IndexModel(
+            [
+                ("asset_project_id", ASCENDING), ("asset_content_hash", ASCENDING),
+            ],
+            name="asset_project_id_content_hash_idx_1",
+            unique=True,
+            # only documents that HAVE a hash; old assets (no field) never collide
+            partialFilterExpression={"asset_content_hash": {"$type": "string"}},
         ),
     ]

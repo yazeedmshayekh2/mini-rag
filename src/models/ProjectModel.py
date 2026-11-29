@@ -1,3 +1,4 @@
+from pymongo.errors import DuplicateKeyError
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.asynchronous.collection import AsyncCollection
 
@@ -50,10 +51,14 @@ class ProjectModel(BaseDataModel):
 
         if record is None:
             project = Project(project_id=project_id)
-            project = await self.create_project(project=project)
-
-            return project
-
+            try:
+                project = await self.create_project(project=project)
+                return project
+            except DuplicateKeyError as e:
+                # a concurrent request created it between our find_one and insert_one
+                record = await self.collection.find_one({"project_id": project_id})
+                if record is None:
+                    raise  # the conflict wasn't on project_id: a real bug, don't hide it
         return Project(**record)
 
     async def get_all_projects(

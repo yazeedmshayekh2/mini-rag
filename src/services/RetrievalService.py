@@ -11,6 +11,8 @@ from src.stores.vectordb.VectorDBSchemas import (
     SearchQuery,
 )
 
+from src.stores.llm.text_utils import normalize_for_embedding
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,12 +27,16 @@ class RetrievalService:
         collection: str,
         default_top_k: int = 5,
         score_threshold: float | None = None,
+        overfetch_factor: int = 3,
+        max_candidates: int = 100,
     ):
         self.embedder = embedder
         self.vector_store = vector_store
         self.collection = collection
         self.default_top_k = default_top_k
         self.score_threshold = score_threshold
+        self.overfetch_factor = overfetch_factor
+        self.max_candidates = max_candidates
 
     async def retrieve(
         self,
@@ -55,22 +61,40 @@ class RetrievalService:
             else None
         )
 
-        chunks = await self.vector_store.search(
+        k = top_k or self.default_top_k
+        candidates = await self.vector_store.search(
             self.collection,
             SearchQuery(
                 project_id=str(project_id),
                 vector=vector,
-                limit=top_k or self.default_top_k,
+                limit=min(k * self.overfetch_factor, self.max_candidates),
                 score_threshold=self.score_threshold,
                 filter=metadata_filter,
             ),
         )
-        # log shape, not content: questions can contain personal data
+        unique = self._dedupe(candidates)
+        chunks = unique[:k]
+
         logger.info(
-            "Retrieved %d chunks for project %s (query_len=%d, top_k=%d)",
+            "Retrieved %d chunks for project %s (query_len=%d, top_k=%d, candidates=%d, duplicates=%d)",
             len(chunks),
             project_id,
             len(query),
-            top_k or self.default_top_k,
+            k,
+            len(candidates),
+            len(candidates) - len(unique),
         )
         return chunks
+
+    @staticmethod
+    def _dedupe(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        """Keep the best-scoring copy of each distinct text (input is sorted by score)."""
+        seen: set[str] = set()
+        unique: list[RetrievedChunk] = []
+        for chunk in chunks:
+            key = normalize_for_embedding(chunk.text).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(chunk)
+        return unique

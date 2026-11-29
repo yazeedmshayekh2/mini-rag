@@ -10,6 +10,8 @@ from .db_schemas import Asset
 
 from src.models.enums import DataBaseEnum, IndexStatusEnum
 
+from pymongo.errors import DuplicateKeyError
+
 
 class AssetModel(BaseDataModel):
     def __init__(self, db: AsyncDatabase):
@@ -210,3 +212,35 @@ class AssetModel(BaseDataModel):
             {"asset_project_id": project_id, "asset_name": {"$in": names}}
         ).to_list(length=len(names))
         return [Asset(**r) for r in records]
+
+    async def get_asset_by_content_hash(
+        self,
+        project_id: ObjectId,
+        content_hash: str,
+    ) -> Asset | None:
+        record = await self.collection.find_one(
+            {
+                "asset_project_id": project_id,
+                "asset_content_hash": content_hash,
+            }
+        )
+        return Asset(**record) if record else None
+
+    async def create_or_get_by_hash(self, asset: Asset) -> tuple[Asset, bool]:
+        """Insert the asset, or return the existing one with identical content.
+        Returns (asset, created). Safe under concurrent identical uploads."""
+        existing = await self.get_asset_by_content_hash(
+            asset.asset_project_id, asset.asset_content_hash
+        )
+        if existing:  # fast path; NOT the guarantee
+            return existing, False
+        try:
+            return await self.create_asset(asset=asset), True
+        except DuplicateKeyError as e:
+            # the unique index is the guarantee, but only handle OUR index's violation
+            if "asset_content_hash" not in (e.details or {}).get("keyPattern", {}):
+                raise
+            winner = await self.get_asset_by_content_hash(
+                asset.asset_project_id, asset.asset_content_hash
+            )
+            return winner, False

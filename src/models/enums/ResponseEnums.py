@@ -25,3 +25,5 @@ class ResponseEnum(Enum):
     ASSET_NOT_FOUND = "asset_not_found"
     LLM_UNAVAILABLE = "llm_unavailable"
     LLM_ERROR = "llm_error"
+
+    FILE_ALREADY_EXISTS = "file_already_exists"

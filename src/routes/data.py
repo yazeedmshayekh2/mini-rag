@@ -11,12 +11,11 @@ from ..models import ResponseEnum, AssetTypeEnum
 
 from .base import get_settings, Settings
 
-from ..dependencies import DbDep
-
 from .schemas import ProcessRequest
 
 import aiofiles
 import logging
+import hashlib
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -56,9 +55,11 @@ async def upload_file(
     )
     file_path = project_dir_path / file_path
 
+    hasher = hashlib.sha256()
     try:
         async with aiofiles.open(file_path, "wb") as f:
             while chunk := await file.read(app_settings.FILE_DEFAULT_CHUNK_SIZE):
+                hasher.update(chunk)  # same bytes, same pass: no second read
                 await f.write(chunk)
     except Exception as e:
 
@@ -80,14 +81,23 @@ async def upload_file(
         asset_type=AssetTypeEnum.File.value,
         asset_name=file_id,
         asset_size=file_size,
+        asset_content_hash=hasher.hexdigest(),
     )
 
-    asset = await asset_model.create_asset(asset=asset_resource)
+    asset, created = await asset_model.create_or_get_by_hash(asset_resource)
+
+    if not created:
+        file_path.unlink(missing_ok=True)  # drop the redundant copy we just wrote
 
     return JSONResponse(
         content={
-            "signal": ResponseEnum.FILE_UPLOAD_SUCESS.value,
+            "signal": (
+                ResponseEnum.FILE_UPLOAD_SUCESS
+                if created
+                else ResponseEnum.FILE_ALREADY_EXISTS
+            ).value,
             "file_id": asset.asset_name,
+            "duplicate": not created,
         },
     )
 

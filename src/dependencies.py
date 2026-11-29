@@ -91,6 +91,7 @@ def get_retrieval_service(
         collection=collection,
         default_top_k=settings.RETRIEVAL_TOP_K,
         score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
+        overfetch_factor=settings.RETRIEVAL_OVERFETCH_FACTOR,
     )
 
 

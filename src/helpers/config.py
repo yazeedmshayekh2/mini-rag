@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     RETRIEVAL_SCORE_THRESHOLD: float | None = (
         None  # set from an eval set, not by guessing
     )
+    RETRIEVAL_OVERFETCH_FACTOR: int = 3  # fetch k×N candidates, dedupe, keep k
 
     model_config = SettingsConfigDict(env_file=".env")
 
