@@ -1,6 +1,6 @@
 import logging
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 
 import httpx
@@ -302,7 +302,7 @@ class QdrantProvider(VectorStore):
         return self._vector_sizes[collection]
 
     @asynccontextmanager
-    async def _errors(self) -> AsyncIterator[None]:
+    async def _errors(self) -> AsyncGenerator[None, None]:
         """Translate Qdrant/transport exceptions into the domain error hierarchy."""
         try:
             yield
