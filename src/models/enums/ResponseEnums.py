@@ -30,3 +30,5 @@ class ResponseEnum(Enum):
 
     ANSWER_SUCCESS = "answer_success"
     ANSWER_NOT_FOUND = "answer_not_found"
+
+    INTERNAL_ERROR = "internal_error"

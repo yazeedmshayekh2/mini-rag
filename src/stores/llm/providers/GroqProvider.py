@@ -130,24 +130,28 @@ class GroqProvider(GenerationProvider):
         request = self._build_request(
             prompt, chat_history, max_output_tokens, temperature
         )
-        stream = await self.client.chat.completions.create(**request, stream=True)
+        with _translate_errors():  # connection / auth / rate limit at open time
+            stream = await self.client.chat.completions.create(**request, stream=True)
 
         produced_text = False
         finish_reason = None
         try:
-            async for chunk in stream:
-                if not chunk.choices:
-                    continue
-                choice = chunk.choices[0]
+            with _translate_errors():  # errors can also arrive MID-stream
+                async for chunk in stream:
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
 
-                if choice.delta.content:  # skip role-only, reasoning and final chunks
-                    produced_text = True
-                    yield choice.delta.content
+                    if (
+                        choice.delta.content
+                    ):  # skip role-only, reasoning and final chunks
+                        produced_text = True
+                        yield choice.delta.content
 
-                if choice.finish_reason:
-                    finish_reason = choice.finish_reason
+                    if choice.finish_reason:
+                        finish_reason = choice.finish_reason
         finally:
-            await stream.close()  # release the connection, e.g. if the client disconnects
+            await stream.close()  # also runs on client disconnect (CancelledError / GeneratorExit)
 
         if finish_reason == "length":
             logger.warning(
