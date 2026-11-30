@@ -3,6 +3,8 @@ from pydantic import BaseModel, Field
 from src.models.enums import IndexStatusEnum
 from src.stores.vectordb.VectorDBSchemas import RetrievedChunk
 
+from src.helpers.config import QUESTION_MAX_CHARS
+
 
 class PushRequest(BaseModel):
     force: bool = False  # re-index assets that are already up to date
@@ -36,7 +38,7 @@ class IndexInfoResponse(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=2_000)
+    query: str = Field(..., min_length=1, max_length=QUESTION_MAX_CHARS)
     top_k: int | None = Field(None, ge=1, le=20)  # None -> server default
     file_ids: list[str] | None = Field(None, max_length=50)  # public asset names
 
@@ -67,3 +69,21 @@ class SearchResponse(BaseModel):
     signal: str
     project_id: str
     hits: list[SearchHit]
+
+
+# ===================== Answer =====================
+class AnswerRequest(SearchRequest):
+    """Same inputs as search today; a separate type so the two can diverge later."""
+
+
+class Citation(SearchHit):
+    number: int  # the [n] used in the answer text
+
+
+class AnswerResponse(BaseModel):
+    signal: str
+    project_id: str
+    language: str
+    answerable: bool
+    answer: str
+    citations: list[Citation]

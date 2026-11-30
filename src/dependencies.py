@@ -12,6 +12,9 @@ from src.stores.llm.LLMInterace import EmbeddingProvider, GenerationProvider
 from src.stores.vectordb.VectorDBInterface import VectorStore
 from src.services.RetrievalService import RetrievalService
 
+from src.services.AnswerService import AnswerService
+from src.services.PromptBuilder import PromptBuilder
+
 
 # ---------- app-scoped singletons (created once in lifespan) ----------
 def get_db(request: Request) -> AsyncDatabase:
@@ -96,3 +99,18 @@ def get_retrieval_service(
 
 
 RetrievalServiceDep = Annotated[RetrievalService, Depends(get_retrieval_service)]
+
+
+def get_answer_service(
+    retrieval: RetrievalServiceDep,
+    generator: GenerationDep,
+    settings: SettingsDep,
+) -> AnswerService:
+    return AnswerService(
+        retrieval=retrieval,
+        generator=generator,
+        prompt_builder=PromptBuilder(context_max_chars=settings.RAG_CONTEXT_MAX_CHARS),
+    )
+
+
+AnswerServiceDep = Annotated[AnswerService, Depends(get_answer_service)]

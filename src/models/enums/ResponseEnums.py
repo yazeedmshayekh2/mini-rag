@@ -27,3 +27,6 @@ class ResponseEnum(Enum):
     LLM_ERROR = "llm_error"
 
     FILE_ALREADY_EXISTS = "file_already_exists"
+
+    ANSWER_SUCCESS = "answer_success"
+    ANSWER_NOT_FOUND = "answer_not_found"

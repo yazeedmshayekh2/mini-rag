@@ -8,4 +8,7 @@ from .nlp import (
     SearchHit,
     SearchRequest,
     SearchResponse,
+    AnswerRequest,
+    AnswerResponse,
+    Citation,
 )

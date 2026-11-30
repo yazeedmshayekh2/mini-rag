@@ -1,12 +1,40 @@
-import asyncio
+from contextlib import contextmanager
 import logging
 from typing import AsyncIterator
 from groq import AsyncGroq
+import groq
+
+from ..LLMExceptions import ProviderResponseError, ProviderUnavailableError
 
 from ..LLMInterace import GenerationProvider
 from ..LLMEnums import MessageRole
 
 logger = logging.getLogger(__name__)
+
+
+def _retry_after(e: groq.APIStatusError) -> float | None:
+    value = e.response.headers.get("retry-after")
+    try:
+        return float(value) if value else None
+    except ValueError:
+        return None
+
+
+@contextmanager
+def _translate_errors():
+    """Groq SDK exceptions -> domain exceptions. The SDK has ALREADY retried by now."""
+    try:
+        yield
+    except groq.RateLimitError as e:  # subclass of APIStatusError: catch first
+        raise ProviderUnavailableError(
+            f"Groq rate limit: {e.message}", retry_after=_retry_after(e)
+        ) from e
+    except groq.InternalServerError as e:  # 5xx: their side, transient
+        raise ProviderUnavailableError(f"Groq server error {e.status_code}") from e
+    except groq.APIConnectionError as e:  # includes APITimeoutError
+        raise ProviderUnavailableError(f"Groq unreachable: {e}") from e
+    except groq.APIStatusError as e:  # 400/401/403/404/422: retrying won't help
+        raise ProviderResponseError(f"Groq error {e.status_code}: {e.message}") from e
 
 
 class GroqProvider(GenerationProvider):
@@ -80,10 +108,21 @@ class GroqProvider(GenerationProvider):
         request = self._build_request(
             prompt, chat_history, max_output_tokens, temperature
         )
-        response = await self.client.chat.completions.create(**request)
+        with _translate_errors():
+            response = await self.client.chat.completions.create(**request)
         if not response.choices:
-            raise RuntimeError("Empty response from Groq")
-        return response.choices[0].message.content
+            raise ProviderResponseError("Empty response from Groq")
+
+        choice = response.choices[0]
+        if choice.finish_reason == "length":
+            logger.warning(
+                "Groq hit max_completion_tokens=%s (model=%s)",
+                request["max_completion_tokens"],
+                self.generation_model_id,
+            )
+        return (
+            choice.message.content or ""
+        )  # content can be None (e.g. reasoning used the budget)
 
     async def stream_text(
         self, prompt, chat_history=None, max_output_tokens=None, temperature=None

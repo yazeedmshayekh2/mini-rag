@@ -54,7 +54,7 @@ class ProjectModel(BaseDataModel):
             try:
                 project = await self.create_project(project=project)
                 return project
-            except DuplicateKeyError as e:
+            except DuplicateKeyError:
                 # a concurrent request created it between our find_one and insert_one
                 record = await self.collection.find_one({"project_id": project_id})
                 if record is None:

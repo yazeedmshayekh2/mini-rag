@@ -1,11 +1,15 @@
 from src.stores.vectordb.VectorDBEnums import VectorDBProvider
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from functools import lru_cache
 
 from src.stores.llm.LLMEnums import LLMProvider
+
+QUESTION_MAX_CHARS = (
+    2_000  # module constant: shared by request schemas and the check below
+)
 
 
 class Settings(BaseSettings):
@@ -59,6 +63,23 @@ class Settings(BaseSettings):
         None  # set from an eval set, not by guessing
     )
     RETRIEVAL_OVERFETCH_FACTOR: int = 3  # fetch k×N candidates, dedupe, keep k
+
+    # RAG
+    RAG_CONTEXT_MAX_CHARS: int = 6_000
+
+    @model_validator(mode="after")
+    def _check_prompt_budget(self) -> "Settings":
+        # the provider silently truncates each message at INPUT_DEFAULT_MAX_CHARS;
+        # make sure context + question can never reach that limit
+        needed = (
+            self.RAG_CONTEXT_MAX_CHARS + QUESTION_MAX_CHARS + 1_000
+        )  # +1000: framing overhead
+        if needed > self.INPUT_DEFAULT_MAX_CHARS:
+            raise ValueError(
+                f"RAG_CONTEXT_MAX_CHARS={self.RAG_CONTEXT_MAX_CHARS} is too large: "
+                f"needs {needed} chars, but INPUT_DEFAULT_MAX_CHARS={self.INPUT_DEFAULT_MAX_CHARS}"
+            )
+        return self
 
     model_config = SettingsConfigDict(env_file=".env")
 

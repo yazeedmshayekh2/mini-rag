@@ -15,3 +15,8 @@ class MessageRole(str, Enum):
 class DocumentType(str, Enum):
     DOCUMENT = "document"  # chunks being indexed
     QUERY = "query"  # the user's question at search time
+
+
+class Language(str, Enum):
+    AR = "ar"
+    EN = "en"
