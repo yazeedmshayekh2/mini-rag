@@ -15,6 +15,9 @@ from src.services.RetrievalService import RetrievalService
 from src.services.AnswerService import AnswerService
 from src.services.PromptBuilder import PromptBuilder
 
+from src.domain.repositories import AssetRepository, ChunkRepository, ProjectRepository
+from src.stores.database.DatabaseInterface import Database
+
 
 # ---------- app-scoped singletons (created once in lifespan) ----------
 def get_db(request: Request) -> AsyncDatabase:
@@ -37,13 +40,8 @@ def get_generation_client(request: Request) -> GenerationProvider:
     return request.app.state.generation_client
 
 
-# Short aliases for route signatures
-SettingsDep = Annotated[Settings, Depends(get_settings)]
-DbDep = Annotated[AsyncDatabase, Depends(get_db)]
-VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]
-ChunksCollectionDep = Annotated[str, Depends(get_chunks_collection)]
-EmbeddingDep = Annotated[EmbeddingProvider, Depends(get_embedding_client)]
-GenerationDep = Annotated[GenerationProvider, Depends(get_generation_client)]
+def get_database(request: Request) -> Database:
+    return request.app.state.database
 
 
 # ---------- per-request lookups ----------
@@ -58,7 +56,30 @@ async def get_project(project_id: str, db: DbDep) -> Project:
     return project
 
 
+# Short aliases for route signatures
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+DbDep = Annotated[AsyncDatabase, Depends(get_db)]
+
+VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]
+ChunksCollectionDep = Annotated[str, Depends(get_chunks_collection)]
+EmbeddingDep = Annotated[EmbeddingProvider, Depends(get_embedding_client)]
+GenerationDep = Annotated[GenerationProvider, Depends(get_generation_client)]
+
+DatabaseDep = Annotated[Database, Depends(get_database)]
+
 ProjectDep = Annotated[Project, Depends(get_project)]
+
+
+def get_answer_service(
+    retrieval: RetrievalServiceDep,
+    generator: GenerationDep,
+    settings: SettingsDep,
+) -> AnswerService:
+    return AnswerService(
+        retrieval=retrieval,
+        generator=generator,
+        prompt_builder=PromptBuilder(context_max_chars=settings.RAG_CONTEXT_MAX_CHARS),
+    )
 
 
 # ---------- services (the composition point) ----------
@@ -79,9 +100,6 @@ def get_indexing_service(
     )
 
 
-IndexingServiceDep = Annotated[IndexingService, Depends(get_indexing_service)]
-
-
 def get_retrieval_service(
     embedder: EmbeddingDep,
     vector_store: VectorStoreDep,
@@ -98,19 +116,24 @@ def get_retrieval_service(
     )
 
 
+IndexingServiceDep = Annotated[IndexingService, Depends(get_indexing_service)]
 RetrievalServiceDep = Annotated[RetrievalService, Depends(get_retrieval_service)]
-
-
-def get_answer_service(
-    retrieval: RetrievalServiceDep,
-    generator: GenerationDep,
-    settings: SettingsDep,
-) -> AnswerService:
-    return AnswerService(
-        retrieval=retrieval,
-        generator=generator,
-        prompt_builder=PromptBuilder(context_max_chars=settings.RAG_CONTEXT_MAX_CHARS),
-    )
-
-
 AnswerServiceDep = Annotated[AnswerService, Depends(get_answer_service)]
+
+
+# ---------- repositories: routes and services ask for THESE, never for a db ----------
+def get_project_repo(database: DatabaseDep) -> ProjectRepository:
+    return database.projects()
+
+
+def get_asset_repo(database: DatabaseDep) -> AssetRepository:
+    return database.assets()
+
+
+def get_chunk_repo(database: DatabaseDep) -> ChunkRepository:
+    return database.chunks()
+
+
+ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
+AssetRepoDep = Annotated[AssetRepository, Depends(get_asset_repo)]
+ChunkRepoDep = Annotated[ChunkRepository, Depends(get_chunk_repo)]

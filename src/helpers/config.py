@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
 from src.stores.llm.LLMEnums import LLMProvider
+from src.stores.database.DatabaseEnums import DatabaseBackend
 
 QUESTION_MAX_CHARS = (
     2_000  # module constant: shared by request schemas and the check below
@@ -21,6 +22,8 @@ class Settings(BaseSettings):
     FILE_MAX_SIZE: int
 
     FILE_DEFAULT_CHUNK_SIZE: int
+
+    DATABASE_BACKEND: DatabaseBackend = DatabaseBackend.MONGO
 
     MONGO_URL: str
     MONGODB_DATABASE: str

@@ -7,9 +7,10 @@ The ONLY place where ObjectId and str ids are converted.
 from bson import ObjectId
 from pydantic import BaseModel
 
-from src.domain.entities import DataChunk, Project
+from src.domain.entities import DataChunk, Project, Asset
 
-CHUNK_REFS = ("chunks_project_id", "chunk_asset_id")
+CHUNK_REFS = ("chunk_project_id", "chunk_asset_id")
+ASSET_REFS = ("asset_project_id",)
 
 
 def to_oid(value: str) -> ObjectId:
@@ -49,3 +50,15 @@ def chunk_to_doc(chunk: DataChunk) -> dict:
 
 def chunk_from_doc(doc: dict) -> DataChunk:
     return DataChunk(**_from_doc(doc, CHUNK_REFS))
+
+
+# ---------- Asset ----------
+def asset_to_doc(asset: Asset) -> dict:
+    doc = _to_doc(asset, ASSET_REFS)
+    doc["asset_index_status"] = (
+        asset.asset_index_status.value
+    )  # store "pending", not an enum object
+
+
+def asset_from_doc(doc: dict) -> Asset:
+    return Asset(**_from_doc(doc, ASSET_REFS))

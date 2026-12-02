@@ -2,7 +2,6 @@ import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
-from pymongo import AsyncMongoClient
 
 from .helpers.config import get_settings
 from .routes import base_router, data_router, nlp_router
@@ -11,7 +10,7 @@ from .stores.vectordb.VectorDBProviderFactory import VectorDBProviderFactory
 from .stores.vectordb.collections import chunks_collection_spec
 
 from .helpers.errors import register_exception_hanlders
-from .models import ProjectModel, AssetModel, ChunkModel
+from .stores.database.DatabaseProviderFactory import DatabaseProviderFactory
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,15 +27,12 @@ async def lifespan(app: FastAPI):
     async with (
         AsyncExitStack() as stack
     ):  # cleanups run in reverse order, even if startup fails
-        # 1. MongoDB: source of truth
-        mongo_client = AsyncMongoClient(settings.MONGO_URL)
-        stack.push_async_callback(mongo_client.close)
-        await mongo_client.admin.command("ping")
-        app.state.mongo_client = mongo_client
-        app.state.db = mongo_client[settings.MONGODB_DATABASE]
-
-        for model_cls in (ProjectModel, AssetModel, ChunkModel):
-            await model_cls(app.state.db).init_collection()
+        # 1. Database: source of truth (backend chosen by DATABASE_BACKEND)
+        database = DatabaseProviderFactory(settings=settings).create()
+        await stack.enter_async_context(database)  # connect() now, close() on shutdown
+        await database.ensure_schema()
+        app.state.database = database
+        app.state.db = database.db  # TEMPORARY bridge for old models; removed in 5b
 
         # 2. LLM providers
         llm_factory = LLMProviderFactory(settings=settings)
@@ -65,7 +61,7 @@ async def lifespan(app: FastAPI):
 
         logger.info("Startup complete: collection '%s'", spec.name)
         yield
-    # leaving the stack: vector store closed, then Mongo closed
+    # leaving the stack: vector store closed, then database closed
 
 
 app = FastAPI(lifespan=lifespan)
