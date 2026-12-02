@@ -27,7 +27,7 @@ class MongoDatabase(Database):
             await self._client.close()
             raise DatabaseUnavailableError(f"MongoDB unreachable: {e}") from e
 
-        self.db = self._client[self._db_name]
+        self._db = self._client[self._db_name]
 
     async def ensure_schema(self) -> None:
         await ensure_indexes(self._db)
@@ -49,4 +49,5 @@ class MongoDatabase(Database):
     # ---------- TEMPORARY (Strangler Fig): removed in step 5b ----------
     @property
     def db(self) -> AsyncDatabase:
+        """Raw Mongo handle for the old src/models code. Not part of the Database interface."""
         return self._db

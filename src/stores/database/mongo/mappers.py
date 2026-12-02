@@ -58,6 +58,7 @@ def asset_to_doc(asset: Asset) -> dict:
     doc["asset_index_status"] = (
         asset.asset_index_status.value
     )  # store "pending", not an enum object
+    return doc
 
 
 def asset_from_doc(doc: dict) -> Asset:
