@@ -3,11 +3,9 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from bson import ObjectId
-
-from src.models import AssetModel, ChunkModel
-from src.models.db_schemas import Asset, DataChunk
-from src.models.enums import IndexStatusEnum
+from src.domain.entities import Asset, DataChunk
+from src.domain.repositories import AssetRepository, ChunkRepository
+from src.models.enums.IndexStatusEnum import IndexStatusEnum
 from src.stores.llm.LLMEnums import DocumentType
 from src.stores.llm.LLMInterace import EmbeddingProvider
 from src.stores.vectordb.VectorDBInterface import VectorStore
@@ -59,20 +57,20 @@ class IndexReport:
 
 
 class IndexingService:
-    """Moves an asset's chunks from Mongo into the vector store. Knows nothing about HTTP."""
+    """Moves an asset's chunks from the database into the vector store. Knows nothing about HTTP."""
 
     def __init__(
         self,
         *,
-        chunk_model: ChunkModel,
-        asset_model: AssetModel,
+        chunks: ChunkRepository,
+        assets: AssetRepository,
         embedder: EmbeddingProvider,
         vector_store: VectorStore,
         collection: str,
         page_size: int = 64,
     ):
-        self.chunk_model = chunk_model
-        self.asset_model = asset_model
+        self.chunks = chunks
+        self.assets = assets
         self.embedder = embedder
         self.vector_store = vector_store
         self.collection = collection
@@ -80,11 +78,9 @@ class IndexingService:
 
     # ---------- project level: pick assets, isolate failures ----------
     async def index_project(
-        self, project_id: ObjectId, *, force: bool = False
+        self, project_id: str, *, force: bool = False
     ) -> IndexReport:
-        assets = await self.asset_model.get_all_project_assets(
-            asset_project_id=project_id
-        )
+        assets = await self.assets.list_by_project(asset_project_id=project_id)
         report = IndexReport(project_id=str(project_id), collection=self.collection)
 
         for asset in assets:
@@ -104,10 +100,10 @@ class IndexingService:
         return report
 
     # ---------- asset level: the unit of work ----------
-    async def index_asset(self, project_id: ObjectId, asset: Asset) -> AssetIndexResult:
+    async def index_asset(self, project_id: str, asset: Asset) -> AssetIndexResult:
         started = time.perf_counter()
 
-        if not await self.asset_model.try_claim_indexing(asset.id, self.collection):
+        if not await self.assets.try_claim_indexing(asset.id, self.collection):
             return self._skipped(asset, "already being indexed")
 
         indexed = 0
@@ -119,7 +115,7 @@ class IndexingService:
                 filter=MetadataFilter(equals={"asset_id": str(asset.id)}),
             )
             # 2. stream pages: memory stays flat regardless of asset size
-            async for page in self.chunk_model.iter_asset_chunks(
+            async for page in self.chunks.iter_asset_chunks(
                 project_id, asset.id, page_size=self.page_size
             ):
                 indexed += await self._index_page(project_id, asset, page)
@@ -129,7 +125,7 @@ class IndexingService:
             logger.exception(
                 "Indexing failed for asset %s after %d chunks", asset.id, indexed
             )
-            await self.asset_model.mark_failed(asset.id, error)
+            await self.assets.mark_failed(asset.id, error)
             return AssetIndexResult(
                 asset_id=str(asset.id),
                 asset_name=asset.asset_name,
@@ -139,7 +135,7 @@ class IndexingService:
                 duration_s=time.perf_counter() - started,
             )
 
-        await self.asset_model.mark_indexed(asset.id, self.collection, indexed)
+        await self.assets.mark_indexed(asset.id, self.collection, indexed)
         return AssetIndexResult(
             asset_id=str(asset.id),
             asset_name=asset.asset_name,
@@ -150,7 +146,7 @@ class IndexingService:
 
     # ---------- page level: embed + upsert ----------
     async def _index_page(
-        self, project_id: ObjectId, asset: Asset, page: list[DataChunk]
+        self, project_id: str, asset: Asset, page: list[DataChunk]
     ) -> int:
         vectors = await self.embedder.embed_text(
             [c.chunk_text for c in page], document_type=DocumentType.DOCUMENT
@@ -162,14 +158,16 @@ class IndexingService:
         await self.vector_store.upsert(self.collection, records)
         return len(records)
 
-    # ---------- mapping: Mongo world → vector world ----------
+    # ---------- mapping: database world → vector world ----------
     @staticmethod
     def _to_record(
-        project_id: ObjectId, asset: Asset, chunk: DataChunk, vector: list[float]
+        project_id: str, asset: Asset, chunk: DataChunk, vector: list[float]
     ) -> VectorRecord:
         return VectorRecord(
             id=str(chunk.id),  # deterministic: same chunk → same point
-            project_id=str(project_id),  # tenant key = Mongo _id, never the public name
+            project_id=str(
+                project_id
+            ),  # tenant key = internal project id, never the public name
             vector=vector,
             text=chunk.chunk_text,  # original text: what the LLM will read
             metadata={
