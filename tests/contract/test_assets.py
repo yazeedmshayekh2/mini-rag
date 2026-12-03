@@ -7,6 +7,10 @@ import pytest
 from src.domain.entities import Asset
 from src.domain.errors import DuplicateError, UniqueRule
 
+from datetime import timedelta
+
+from src.models.enums.IndexStatusEnum import IndexStatusEnum
+
 
 def make_asset(
     project_id: str,
@@ -132,3 +136,150 @@ async def test_reads_never_leak_across_projects(assets, projects, project_id):
     assert await assets.get_by_name(other_project_id, "a.txt") is None
     assert await assets.get_by_names(other_project_id, ["a.txt"]) == []
     assert await assets.list_by_project(other_project_id) == []
+
+
+# ---------- indexing state ----------
+async def create_asset(assets, project_id, name="a.txt", content_hash="h1") -> str:
+    saved, _ = await assets.create_or_get_by_hash(
+        make_asset(project_id, name=name, content_hash=content_hash)
+    )
+    return saved.id
+
+
+async def test_new_asset_starts_pending_with_zero_chunks(assets, project_id):
+    await create_asset(assets, project_id)
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+
+    assert asset.asset_index_status is IndexStatusEnum.PENDING
+    assert asset.asset_indexed_chunks == 0
+
+
+async def test_dates_come_back_timezone_aware(assets, project_id):
+    await create_asset(assets, project_id)
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+
+    assert asset.asset_pushed_at.tzinfo is not None
+
+
+async def test_claim_moves_asset_to_indexing(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+
+    assert await assets.try_claim_indexing(asset_id, "col") is True
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+    assert asset.asset_index_status is IndexStatusEnum.INDEXING
+    assert asset.asset_index_collection == "col"
+    assert asset.asset_index_started_at is not None
+
+
+async def test_live_claim_cannot_be_taken_twice(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+    await assets.try_claim_indexing(asset_id, "col")
+
+    assert await assets.try_claim_indexing(asset_id, "col") is False
+
+
+async def test_stale_claim_can_be_taken_over(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+    await assets.try_claim_indexing(asset_id, "col")
+
+    # stale_after=0 -> the existing claim counts as "a crashed run"
+    assert (
+        await assets.try_claim_indexing(asset_id, "col", stale_after=timedelta(0))
+        is True
+    )
+
+
+async def test_concurrent_claims_have_exactly_one_winner(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+
+    results = await asyncio.gather(
+        *[assets.try_claim_indexing(asset_id, "col") for _ in range(10)]
+    )
+
+    assert sum(results) == 1
+
+
+async def test_failed_asset_can_be_claimed_again_and_error_is_cleared(
+    assets, project_id
+):
+    asset_id = await create_asset(assets, project_id)
+    await assets.try_claim_indexing(asset_id, "col")
+    await assets.mark_failed(asset_id, "boom")
+
+    assert await assets.try_claim_indexing(asset_id, "col") is True
+    asset = await assets.get_by_name(project_id, "a.txt")
+    assert asset.asset_index_error is None
+
+
+async def test_mark_indexed(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+
+    await assets.mark_indexed(asset_id, "col", chunks=7)
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+    assert asset.asset_index_status is IndexStatusEnum.INDEXED
+    assert asset.asset_indexed_chunks == 7
+    assert asset.asset_indexed_at is not None
+
+
+async def test_mark_failed_keeps_only_500_characters(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+
+    await assets.mark_failed(asset_id, "x" * 2000)
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+    assert asset.asset_index_status is IndexStatusEnum.FAILED
+    assert len(asset.asset_index_error) == 500
+
+
+async def test_mark_pending_resets_chunks(assets, project_id):
+    asset_id = await create_asset(assets, project_id)
+    await assets.mark_indexed(asset_id, "col", chunks=7)
+
+    await assets.mark_pending(asset_id)
+
+    asset = await assets.get_by_name(project_id, "a.txt")
+    assert asset.asset_index_status is IndexStatusEnum.PENDING
+    assert asset.asset_indexed_chunks == 0
+
+
+# ---------- reporting ----------
+async def test_index_summary_groups_by_status(assets, projects, project_id):
+    other_project_id = (await projects.get_or_create("other")).id
+    a = await create_asset(assets, project_id, "a.txt", "h1")
+    b = await create_asset(assets, project_id, "b.txt", "h2")
+    await create_asset(assets, project_id, "c.txt", "h3")
+    await create_asset(assets, other_project_id, "d.txt", "h4")  # must NOT be counted
+    await assets.mark_indexed(a, "col", chunks=5)
+    await assets.mark_indexed(b, "col", chunks=3)
+
+    summary = await assets.get_index_summary(project_id)
+
+    assert summary == {
+        "indexed": {"assets": 2, "chunks": 8},
+        "pending": {"assets": 1, "chunks": 0},
+    }
+
+
+async def test_index_summary_of_empty_project_is_empty(assets, project_id):
+    assert await assets.get_index_summary(project_id) == {}
+
+
+async def test_get_failed_respects_limit_and_project(assets, projects, project_id):
+    other_project_id = (await projects.get_or_create("other")).id
+    for i in range(3):
+        await assets.mark_failed(
+            await create_asset(assets, project_id, f"f{i}.txt", f"h{i}"), "err"
+        )
+    await assets.mark_failed(
+        await create_asset(assets, other_project_id, "o.txt", "ho"), "err"
+    )
+
+    assert len(await assets.get_failed(project_id)) == 3
+    assert len(await assets.get_failed(project_id, limit=2)) == 2
+    assert [a.asset_name for a in await assets.get_failed(other_project_id)] == [
+        "o.txt"
+    ]
