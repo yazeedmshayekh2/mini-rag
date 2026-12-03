@@ -80,7 +80,7 @@ class IndexingService:
     async def index_project(
         self, project_id: str, *, force: bool = False
     ) -> IndexReport:
-        assets = await self.assets.list_by_project(asset_project_id=project_id)
+        assets = await self.assets.list_by_project(project_id)
         report = IndexReport(project_id=str(project_id), collection=self.collection)
 
         for asset in assets:
