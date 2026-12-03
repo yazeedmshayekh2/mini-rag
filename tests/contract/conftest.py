@@ -11,6 +11,8 @@ from src.domain.errors import DatabaseUnavailableError
 from src.helpers.config import get_settings
 from src.stores.database.DatabaseInterface import Database
 
+from src.domain.entities import Asset
+
 
 # ---------- one "builder" per backend: gives a fresh, empty database, then cleans up ----------
 @asynccontextmanager
@@ -67,3 +69,17 @@ def chunks(database):
 async def project_id(projects) -> str:
     """A real project to attach assets/chunks to; returns its internal id."""
     return (await projects.get_or_create("contract1")).id
+
+
+@pytest.fixture
+async def asset_id(assets, project_id) -> str:
+    """A real asset inside project_id; returns its internal id."""
+    saved, _ = await assets.create_or_get_by_hash(
+        Asset(
+            asset_project_id=project_id,
+            asset_type="file",
+            asset_name="a.txt",
+            asset_content_hash="h1",
+        )
+    )
+    return saved.id
