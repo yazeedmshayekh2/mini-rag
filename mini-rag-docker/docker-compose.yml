@@ -31,9 +31,29 @@ services:
       - backend
     restart: always
 
+  postgres:
+    image: pgvector/pgvector:pg18 # Postgres 18 + pgvector; pin an exact tag from Docker Hub later
+    container_name: postgres
+    ports:
+      - "5433:5432" # host 5433 -> container 5432 (avoids clashing with a local Postgres)
+    volumes:
+      - postgres:/var/lib/postgresql # Postgres 18+ keeps data here (not .../data like older versions)
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+    restart: always
 networks:
   backend:
 
 volumes:
   mongodb:
   qdrant:
+  postgres:
