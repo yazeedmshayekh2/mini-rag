@@ -4,8 +4,6 @@ import re
 from dataclasses import dataclass, field
 from collections.abc import AsyncIterator
 
-from bson import ObjectId
-
 from src.services.PromptBuilder import (
     RagPrompt,
     NO_ANSWER_MESSAGES,
@@ -83,11 +81,11 @@ class AnswerService:
     # ---------- phase 1: retrieval + prompt (errors here become HTTP statuses) ----------
     async def prepare(
         self,
-        project_id: ObjectId,
+        project_id: str,
         question: str,
         *,
         top_k: int | None = None,
-        asset_ids: list[ObjectId] | None = None,
+        asset_ids: list[str] | None = None,
     ) -> PreparedAnswer:
         language = detect_language(question)
         chunks = await self.retrieval.retrieve(
@@ -103,11 +101,11 @@ class AnswerService:
     # ---------- phase 2a: non-streaming ----------
     async def answer(
         self,
-        project_id: ObjectId,
+        project_id: str,
         question: str,
         *,
         top_k: int | None = None,
-        asset_ids: list[ObjectId] | None = None,
+        asset_ids: list[str] | None = None,
     ) -> AnswerResult:
         prepared = await self.prepare(
             project_id, question, top_k=top_k, asset_ids=asset_ids

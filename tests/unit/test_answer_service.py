@@ -1,5 +1,4 @@
 import pytest
-from bson import ObjectId
 
 from src.services.AnswerService import (
     AnswerService,
@@ -12,7 +11,7 @@ from src.stores.llm.LLMEnums import Language
 from src.stores.llm.LLMExceptions import ProviderResponseError, ProviderUnavailableError
 from tests.fakes import FakeGenerator, FakeRetrieval
 
-PROJECT = ObjectId()
+PROJECT = "project-1"
 
 
 def make_service(chunks, generator) -> AnswerService:
@@ -58,13 +57,17 @@ class TestAnswer:
 
     async def test_sentinel_becomes_localized_message(self, make_chunk):
         gen = FakeGenerator("NO_ANSWER.")
-        result = await make_service([make_chunk(1)], gen).answer(PROJECT, "What is kabsa?")
+        result = await make_service([make_chunk(1)], gen).answer(
+            PROJECT, "What is kabsa?"
+        )
         assert not result.answerable
         assert result.answer == NO_ANSWER_MESSAGES[Language.EN]
 
     async def test_empty_generation_is_an_error(self, make_chunk):
         with pytest.raises(ProviderResponseError):
-            await make_service([make_chunk(1)], FakeGenerator("   ")).answer(PROJECT, "q?")
+            await make_service([make_chunk(1)], FakeGenerator("   ")).answer(
+                PROJECT, "q?"
+            )
 
     async def test_what_the_model_is_sent(self, make_chunk):
         gen = FakeGenerator("ok [1]")
@@ -77,8 +80,12 @@ class TestAnswer:
 
 class TestStream:
     async def test_event_order_and_normalized_text(self, make_chunk):
-        gen = FakeGenerator(stream_pieces=["Use FP8 ", "【1†L", "2】 and low-rank【2】."])
-        events = await collect(make_service([make_chunk(1), make_chunk(2)], gen), "How?")
+        gen = FakeGenerator(
+            stream_pieces=["Use FP8 ", "【1†L", "2】 and low-rank【2】."]
+        )
+        events = await collect(
+            make_service([make_chunk(1), make_chunk(2)], gen), "How?"
+        )
         assert isinstance(events[0], SourcesEvent)
         assert isinstance(events[-1], DoneEvent)
         assert all(isinstance(e, TokenEvent) for e in events[1:-1])
@@ -112,7 +119,9 @@ class TestStream:
         service = make_service([make_chunk(1)], gen)
         prepared = await service.prepare(PROJECT, "How?")
         received = []
-        with pytest.raises(ProviderUnavailableError):  # the route turns this into `error`
+        with pytest.raises(
+            ProviderUnavailableError
+        ):  # the route turns this into `error`
             async for event in service.stream(prepared):
                 received.append(event)
         assert streamed_text(received) == "Partial answer"

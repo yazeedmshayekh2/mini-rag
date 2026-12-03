@@ -11,6 +11,8 @@ from src.stores.vectordb.VectorDBExceptions import (
 )
 from src.stores.llm.LLMExceptions import LLMProviderError, ProviderUnavailableError
 
+from src.domain.errors import DatabaseUnavailableError, DuplicateError
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,4 +46,25 @@ def register_exception_hanlders(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"signal": ResponseEnum.LLM_ERROR.value},
+        )
+
+    @app.exception_handler(DatabaseUnavailableError)
+    async def database_unavailable_handler(
+        request: Request, exc: DatabaseUnavailableError
+    ):
+        logger.warning("Database unavailable on %s: %s", request.url.path, exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"signal": ResponseEnum.DATABASE_UNAVAILABLE.value},
+            headers={"Retry-After": "10"},
+        )
+
+    @app.exception_handler(DuplicateError)
+    async def duplicate_error_handler(request: Request, exc: DuplicateError):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "signal": ResponseEnum.DUPLICATE_RESOURCE.value,
+                "rule": exc.rule.value,
+            },
         )

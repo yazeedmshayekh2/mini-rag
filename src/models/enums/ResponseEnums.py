@@ -32,3 +32,6 @@ class ResponseEnum(Enum):
     ANSWER_NOT_FOUND = "answer_not_found"
 
     INTERNAL_ERROR = "internal_error"
+
+    DATABASE_UNAVAILABLE = "database_unavailable"
+    DUPLICATE_RESOURCE = "duplicate_resource"

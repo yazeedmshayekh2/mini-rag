@@ -1,7 +1,5 @@
 import logging
 
-from bson import ObjectId
-
 from src.stores.llm.LLMEnums import DocumentType
 from src.stores.llm.LLMInterace import EmbeddingProvider
 from src.stores.vectordb.VectorDBInterface import VectorStore
@@ -40,11 +38,11 @@ class RetrievalService:
 
     async def retrieve(
         self,
-        project_id: ObjectId,
+        project_id: str,
         query: str,
         *,
         top_k: int | None = None,
-        asset_ids: list[ObjectId] | None = None,
+        asset_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         query = query.strip()
         if not query:

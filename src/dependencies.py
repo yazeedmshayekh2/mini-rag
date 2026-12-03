@@ -84,15 +84,16 @@ def get_answer_service(
 
 # ---------- services (the composition point) ----------
 def get_indexing_service(
-    db: DbDep,
+    chunks: ChunkRepoDep,
+    assets: AssetRepoDep,
     embedder: EmbeddingDep,
     vector_store: VectorStoreDep,
     collection: ChunksCollectionDep,
     settings: SettingsDep,
 ) -> IndexingService:
     return IndexingService(
-        chunk_model=ChunkModel(db),
-        asset_model=AssetModel(db),
+        chunks=chunks,
+        assets=assets,
         embedder=embedder,
         vector_store=vector_store,
         collection=collection,

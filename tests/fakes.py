@@ -7,8 +7,6 @@ method, every fake fails to instantiate, so tests can't silently drift from the 
 
 from collections.abc import AsyncIterator
 
-from bson import ObjectId
-
 from src.stores.llm.LLMEnums import MessageRole
 from src.stores.llm.LLMInterace import GenerationProvider
 from src.stores.vectordb.VectorDBSchemas import RetrievedChunk
@@ -64,10 +62,10 @@ class FakeRetrieval:
 
     async def retrieve(
         self,
-        project_id: ObjectId,
+        project_id: str,
         query: str,
         *,
         top_k: int | None = None,
-        asset_ids: list[ObjectId] | None = None,
+        asset_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         return self.chunks
