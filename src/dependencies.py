@@ -4,8 +4,7 @@ from fastapi import Depends, HTTPException, Request, status
 from pymongo.asynchronous.database import AsyncDatabase
 
 from src.helpers.config import Settings, get_settings
-from src.models import ProjectModel, AssetModel, ChunkModel
-from src.models.db_schemas import Project
+from src.domain.entities import Project
 from src.models.enums import ResponseEnum
 from src.services.IndexingService import IndexingService
 from src.stores.llm.LLMInterace import EmbeddingProvider, GenerationProvider
@@ -45,9 +44,9 @@ def get_database(request: Request) -> Database:
 
 
 # ---------- per-request lookups ----------
-async def get_project(project_id: str, db: DbDep) -> Project:
+async def get_project(project_id: str, projects: ProjectRepoDep) -> Project:
     """Resolve the public project_id from the path; 404 instead of creating it."""
-    project = await ProjectModel(db=db).get_project_by_public_id(project_id=project_id)
+    project = await projects.get_by_public_id(project_id)
     if project is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

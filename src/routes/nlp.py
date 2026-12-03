@@ -3,24 +3,23 @@ import logging
 import json
 from typing import Annotated
 
-from bson import ObjectId
-from pymongo.asynchronous.database import AsyncDatabase
+from src.domain.entities import Project
+from src.domain.repositories import AssetRepository
+
 from fastapi import APIRouter, BackgroundTasks, Request, status, HTTPException, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from src.models.db_schemas.project import Project
 from src.routes.schemas.nlp import AnswerRequest, AnswerResponse, Citation
 
 from ..dependencies import (
     AnswerServiceDep,
     ChunksCollectionDep,
-    DbDep,
     IndexingServiceDep,
     ProjectDep,
     RetrievalServiceDep,
     VectorStoreDep,
+    AssetRepoDep,
 )
-from ..models import AssetModel
 from ..models.enums import IndexStatusEnum, ResponseEnum
 from ..services.IndexingService import IndexingService
 from .schemas import (
@@ -49,9 +48,7 @@ logger = logging.getLogger(__name__)
 nlp_router = APIRouter(prefix="/api/v1/nlp", tags=["api_v1", "nlp"])
 
 
-async def run_indexing(
-    service: IndexingService, project_id: ObjectId, force: bool
-) -> None:
+async def run_indexing(service: IndexingService, project_id: str, force: bool) -> None:
     """Background entry point. Nobody is listening for this exception, so log it."""
     try:
         await service.index_project(project_id=project_id, force=force)
@@ -60,13 +57,13 @@ async def run_indexing(
 
 
 async def resolve_asset_ids(
-    db: AsyncDatabase, project: Project, file_ids: list[str] | None
-) -> list[ObjectId] | None:
-    """Public file_ids -> internal asset _ids, scoped to the project. 404 on unknown names."""
+    assets: AssetRepository, project: Project, file_ids: list[str] | None
+) -> list[str] | None:
+    """Public file_ids -> internal asset ids, scoped to the project. 404 on unknown names."""
     if not file_ids:
         return None
-    assets = await AssetModel(db).get_asset_by_names(project.id, file_ids)
-    missing = set(file_ids) - {a.asset_name for a in assets}
+    found = await assets.get_by_names(project.id, file_ids)
+    missing = set(file_ids) - {a.asset_name for a in found}
     if missing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -75,7 +72,7 @@ async def resolve_asset_ids(
                 "missing": sorted(missing),
             },
         )
-    return [a.id for a in assets]
+    return [a.id for a in found]
 
 
 def to_citation(source: SourceRef) -> Citation:
@@ -88,10 +85,10 @@ async def prepare_answer(
     project: ProjectDep,
     body: AnswerRequest,
     service: AnswerServiceDep,
-    db: DbDep,
+    assets: AssetRepoDep,
 ) -> PreparedAnswer:
     """Runs BEFORE the response starts: failures here still get real HTTP statuses."""
-    asset_ids = await resolve_asset_ids(db, project, body.file_ids)
+    asset_ids = await resolve_asset_ids(assets, project, body.file_ids)
     return await service.prepare(
         project.id, body.query, top_k=body.top_k, asset_ids=asset_ids
     )
@@ -162,15 +159,14 @@ async def push_index(
 )
 async def index_info(
     project: ProjectDep,
-    db: DbDep,
+    assets: AssetRepoDep,
     vector_store: VectorStoreDep,
     collection: ChunksCollectionDep,
 ):
-    asset_model = AssetModel(db=db)
-    summary, failed, points = await asyncio.gather(  # Mongo and Qdrant concurrently
-        asset_model.get_index_summary(project.id),
-        asset_model.get_failed_assets(project_id=project.id),
-        vector_store.count(collection=collection, project_id=str(project.id)),
+    summary, failed, points = await asyncio.gather(  # DB and Qdrant concurrently
+        assets.get_index_summary(project.id),
+        assets.get_failed(project.id),
+        vector_store.count(collection=collection, project_id=project.id),
     )
 
     # stable shape: every status is present, even with zero assets
@@ -197,9 +193,9 @@ async def search_index(
     project: ProjectDep,
     search: SearchRequest,
     service: RetrievalServiceDep,
-    db: DbDep,
+    assets: AssetRepoDep,
 ):
-    asset_ids = await resolve_asset_ids(db, project, search.file_ids)
+    asset_ids = await resolve_asset_ids(assets, project, search.file_ids)
     chunks = await service.retrieve(
         project.id, search.query, top_k=search.top_k, asset_ids=asset_ids
     )
@@ -216,9 +212,9 @@ async def answer_question(
     project: ProjectDep,
     body: AnswerRequest,
     service: AnswerServiceDep,
-    db: DbDep,
+    assets: AssetRepoDep,
 ):
-    asset_ids = await resolve_asset_ids(db, project, body.file_ids)
+    asset_ids = await resolve_asset_ids(assets, project, body.file_ids)
     result = await service.answer(
         project.id, body.query, top_k=body.top_k, asset_ids=asset_ids
     )
