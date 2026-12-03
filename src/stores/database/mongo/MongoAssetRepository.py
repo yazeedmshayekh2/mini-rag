@@ -62,6 +62,10 @@ class MongoAssetRepository(AssetRepository):
         return asset_from_doc(doc) if doc else None
 
     async def get_by_names(self, project_id: str, names: Sequence[str]) -> list[Asset]:
+        if not names:
+            return (
+                []
+            )  # nothing asked -> nothing found (and pymongo refuses to_list(length=0))
         docs = await self.collection.find(
             {"asset_project_id": to_oid(project_id), "asset_name": {"$in": list(names)}}
         ).to_list(length=len(names))
