@@ -45,9 +45,3 @@ class MongoDatabase(Database):
 
     def chunks(self) -> MongoChunkRepository:
         return MongoChunkRepository(self._db)
-
-    # ---------- TEMPORARY (Strangler Fig): removed in step 5b ----------
-    @property
-    def db(self) -> AsyncDatabase:
-        """Raw Mongo handle for the old src/models code. Not part of the Database interface."""
-        return self._db

@@ -32,7 +32,6 @@ async def lifespan(app: FastAPI):
         await stack.enter_async_context(database)  # connect() now, close() on shutdown
         await database.ensure_schema()
         app.state.database = database
-        app.state.db = database.db  # TEMPORARY bridge for old models; removed in 5b
 
         # 2. LLM providers
         llm_factory = LLMProviderFactory(settings=settings)

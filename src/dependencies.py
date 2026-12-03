@@ -1,7 +1,6 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
-from pymongo.asynchronous.database import AsyncDatabase
 
 from src.helpers.config import Settings, get_settings
 from src.domain.entities import Project
@@ -19,10 +18,6 @@ from src.stores.database.DatabaseInterface import Database
 
 
 # ---------- app-scoped singletons (created once in lifespan) ----------
-def get_db(request: Request) -> AsyncDatabase:
-    return request.app.state.db
-
-
 def get_vector_store(request: Request) -> VectorStore:
     return request.app.state.vector_store
 
@@ -57,7 +52,6 @@ async def get_project(project_id: str, projects: ProjectRepoDep) -> Project:
 
 # Short aliases for route signatures
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-DbDep = Annotated[AsyncDatabase, Depends(get_db)]
 
 VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]
 ChunksCollectionDep = Annotated[str, Depends(get_chunks_collection)]
