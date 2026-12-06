@@ -66,7 +66,7 @@ class AssetRow(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
     asset_project_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("project.id", ondelete="CASCADE")
+        ForeignKey("projects.id", ondelete="CASCADE")
     )
     asset_type: Mapped[str] = mapped_column(String(50))
     asset_name: Mapped[str] = mapped_column(String(255))
