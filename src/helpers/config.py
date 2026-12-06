@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     MONGO_URL: str
     MONGODB_DATABASE: str
 
+    POSTGRES_URL: str | None = None  # required only when DATABASE_BACKEND=POSTGRES
+
     GENERATION_BACKEND: LLMProvider = LLMProvider.GROQ
     EMBEDDING_BACKEND: LLMProvider = LLMProvider.OLLAMA
 
