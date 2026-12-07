@@ -65,4 +65,4 @@ class PostgresDatabase(Database):
         return PostgresAssetRepository(self._sessions)
 
     def chunks(self) -> PostgresChunkRepository:
-        raise PostgresChunkRepository(self._sessions)
+        return PostgresChunkRepository(self._sessions)
