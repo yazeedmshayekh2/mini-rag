@@ -32,7 +32,8 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    url = get_settings().POSTGRES_URL
+    # a caller (e.g. the contract tests) may pass its own URL; otherwise use the app's .env
+    url = config.attributes.get("url") or get_settings().POSTGRES_URL
     if not url:
         raise RuntimeError("POSTGRES_URL is not set in .env")
     return url

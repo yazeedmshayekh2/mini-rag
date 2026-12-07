@@ -1,11 +1,16 @@
 """Shared fixtures for contract tests: every test runs once per database backend."""
 
+import asyncio
+import functools
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import AsyncContextManager
 
 import pytest
+from sqlalchemy import NullPool, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.domain.errors import DatabaseUnavailableError
 from src.helpers.config import get_settings
@@ -33,9 +38,72 @@ async def mongo_backend() -> AsyncIterator[Database]:
             await admin.close()
 
 
+POSTGRES_TEST_DB = "minirag_contract"  # NEVER the dev database: every test empties it
+
+
+@functools.cache  # once per test run
+def prepare_postgres_test_db() -> str:
+    """(Re)create an empty test database and migrate it to head. Returns its URL."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import make_url
+
+    base_url = get_settings().POSTGRES_URL
+    if not base_url:
+        raise DatabaseUnavailableError("POSTGRES_URL is not set")
+
+    async def recreate() -> None:
+        # CREATE/DROP DATABASE cannot run inside a transaction -> AUTOCOMMIT
+        engine = create_async_engine(base_url, isolation_level="AUTOCOMMIT")
+        try:
+            async with engine.connect() as conn:
+                await conn.execute(
+                    text(f'DROP DATABASE IF EXISTS "{POSTGRES_TEST_DB}" WITH (FORCE)')
+                )
+                await conn.execute(text(f'CREATE DATABASE "{POSTGRES_TEST_DB}"'))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(recreate())
+
+    test_url = (
+        make_url(base_url)
+        .set(database=POSTGRES_TEST_DB)
+        .render_as_string(hide_password=False)
+    )
+    alembic_cfg = Config()  # no alembic.ini -> Alembic leaves pytest's logging alone
+    alembic_cfg.set_main_option(
+        "script_location", "src/stores/database/postgres/migrations"
+    )
+    alembic_cfg.attributes["url"] = test_url
+    command.upgrade(alembic_cfg, "head")  # the REAL migrations, not create_all()
+    return test_url
+
+
+@asynccontextmanager
+async def postgres_backend() -> AsyncIterator[Database]:
+    from src.stores.database.postgres.PostgresDatabase import PostgresDatabase
+
+    try:
+        # runs in a worker thread: it uses asyncio.run(), which can't nest in pytest's loop
+        url = await asyncio.to_thread(prepare_postgres_test_db)
+    except (OSError, SQLAlchemyError) as e:
+        raise DatabaseUnavailableError(str(e)) from e
+
+    # empty every table BEFORE the test: full isolation, and fast (no new database per test)
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as conn:
+        await conn.execute(text("TRUNCATE projects, assets, chunks CASCADE"))
+    await engine.dispose()
+
+    async with PostgresDatabase(url=url) as database:
+        await database.ensure_schema()  # also proves ensure_schema accepts a migrated DB
+        yield database
+
+
 BACKENDS: dict[str, Callable[[], AsyncContextManager[Database]]] = {
     "mongo": mongo_backend,
-    # "postgres": postgres_backend,   <- Phase B adds ONE line here
+    "postgres": postgres_backend,
 }
 
 
