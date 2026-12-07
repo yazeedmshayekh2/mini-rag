@@ -7,10 +7,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from src.domain.errors import DatabaseUnavailableError
-from src.stores.database.postgres.PostgresAssetRepository import PostgresAssetRepository
+
 
 from ..DatabaseInterface import Database
+
 from .PostgresProjectRepository import PostgresProjectRepository
+from .PostgresChunkRepository import PostgresChunkRepository
+from .PostgresAssetRepository import PostgresAssetRepository
+
 from .session import make_engine, make_session_factory
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -60,5 +64,5 @@ class PostgresDatabase(Database):
     def assets(self) -> PostgresAssetRepository:
         return PostgresAssetRepository(self._sessions)
 
-    def chunks(self):
-        raise NotImplementedError("step 10c")
+    def chunks(self) -> PostgresChunkRepository:
+        raise PostgresChunkRepository(self._sessions)
