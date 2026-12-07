@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from src.domain.errors import DatabaseUnavailableError
-from src.stores.database.postgres import PostgresAssetRepository
+from src.stores.database.postgres.PostgresAssetRepository import PostgresAssetRepository
 
 from ..DatabaseInterface import Database
 from .PostgresProjectRepository import PostgresProjectRepository
