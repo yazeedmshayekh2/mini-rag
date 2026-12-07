@@ -22,5 +22,14 @@ class DatabaseProviderFactory:
 
                 return MongoDatabase(url=s.MONGO_URL, db_name=s.MONGODB_DATABASE)
 
+            case DatabaseBackend.POSTGRES:
+                from .postgres.PostgresDatabase import PostgresDatabase
+
+                if not s.POSTGRES_URL:
+                    raise ValueError(
+                        "DATABASE_BACKEND=POSTGRES needs POSTGRES_URL in .env"
+                    )
+                return PostgresDatabase(url=s.POSTGRES_URL)
+
             case _:
                 raise ValueError(f"Unsupported database backend: {s.DATABASE_BACKEND}")
