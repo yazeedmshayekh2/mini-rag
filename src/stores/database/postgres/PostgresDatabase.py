@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from src.domain.errors import DatabaseUnavailableError
+from src.stores.database.postgres import PostgresAssetRepository
 
 from ..DatabaseInterface import Database
 from .PostgresProjectRepository import PostgresProjectRepository
@@ -56,8 +57,8 @@ class PostgresDatabase(Database):
     def projects(self) -> PostgresProjectRepository:
         return PostgresProjectRepository(self._sessions)
 
-    def assets(self):
-        raise NotImplementedError("step 10b")
+    def assets(self) -> PostgresAssetRepository:
+        return PostgresAssetRepository(self._sessions)
 
     def chunks(self):
         raise NotImplementedError("step 10c")
