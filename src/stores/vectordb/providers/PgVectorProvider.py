@@ -152,7 +152,32 @@ class PgVectorProvider(VectorStore):
 
     # ---------- data: coming in C3b ----------
     async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
-        raise NotImplementedError
+        if not records:
+            return
+
+        rows = [
+            {
+                "project_id": r.project_id,
+                "record_id": r.id,
+                "embedding": r.vector,
+                "text": r.text,
+                "metadata": r.metadata,
+            }
+            for r in records
+        ]
+
+        new = insert(_table(collection))
+        save = new.on_conflict_do_update(
+            index_elements=["project_id", "record_id"],
+            set_={
+                "embedding": new.excluded.embedding,
+                "text": new.excluded.text,
+                "metadata": new.excluded.metadata,
+            },
+        )
+
+        async with self._errors(), self.engine.begin() as conn:  # all, or none
+            await conn.execute(save, rows)
 
     async def search(self, collection: str, query: SearchQuery) -> list[RetrievedChunk]:
         raise NotImplementedError
@@ -165,7 +190,14 @@ class PgVectorProvider(VectorStore):
     async def count(
         self, collection: str, project_id: str, filter: MetadataFilter | None = None
     ) -> int:
-        raise NotImplementedError
+        table = _table(collection)
+        stmt = (
+            select(func.count())
+            .select_from(table)
+            .where(table.c.project_id == project_id)
+        )
+        async with self._errors(), self.engine.connect() as conn:
+            return await conn.scalar(stmt)
 
     @asynccontextmanager
     async def _errors(self) -> AsyncGenerator[None, None]:
