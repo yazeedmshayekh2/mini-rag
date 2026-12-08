@@ -180,7 +180,39 @@ class PgVectorProvider(VectorStore):
             await conn.execute(save, rows)
 
     async def search(self, collection: str, query: SearchQuery) -> list[RetrievedChunk]:
-        raise NotImplementedError
+        table = _table(collection)
+        distance = table.c.embedding.cosine_distance(query.vector)
+        score = 1 - distance
+
+        stmt = (
+            select(
+                table.c.record_id,
+                table.c.project_id,
+                table.c.text,
+                table.c.metadata,
+                score.label("score"),
+            )
+            .where(table.c.project_id == query.project_id)
+            .order_by(distance)
+            .limit(query.limit)
+        )
+
+        if query.score_threshold is not None:
+            stmt = stmt.where(score >= query.score_threshold)
+
+        async with self._errors(), self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).all()
+
+        return [
+            RetrievedChunk(
+                id=row.record_id,
+                project_id=row.project_id,
+                text=row.text,
+                score=row.score,
+                metadata=row.metadata,
+            )
+            for row in rows
+        ]
 
     async def delete(
         self, collection: str, project_id: str, filter: MetadataFilter | None = None
