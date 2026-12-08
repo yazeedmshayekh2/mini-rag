@@ -2,7 +2,7 @@
 
 A Retrieval-Augmented Generation (RAG) API built with FastAPI. Upload documents, index them, and ask questions in English or Arabic. Answers are grounded in your documents and cite their sources.
 
-The project is also a study in software architecture: the database, the vector store and the LLM providers all sit behind interfaces, so the business logic does not depend on any of them. MongoDB and PostgreSQL are interchangeable through one setting, and the same contract tests run against both.
+The project is also a study in software architecture: the database, the vector store and the LLM providers all sit behind interfaces, so the business logic does not depend on any of them. MongoDB and PostgreSQL are interchangeable through one setting, and so are Qdrant and pgvector. The same contract tests run against each pair.
 
 ## Contents
 
@@ -27,12 +27,13 @@ The project is also a study in software architecture: the database, the vector s
 - **Answers:** grounded in the retrieved text, with citations checked against the real sources and an explicit "not found" result
 - **Streaming:** answers over Server-Sent Events (SSE)
 - **Interchangeable database:** MongoDB or PostgreSQL, chosen by `DATABASE_BACKEND`
+- **Interchangeable vector store:** Qdrant or pgvector, chosen by `VECTOR_DB_BACKEND`
 
 | Concern | Technology |
 | --- | --- |
 | API | FastAPI, Uvicorn, Pydantic |
 | Database | MongoDB (PyMongo async) or PostgreSQL 18 (SQLAlchemy 2 async, asyncpg, Alembic) |
-| Vector store | Qdrant (pgvector in progress) |
+| Vector store | Qdrant, or PostgreSQL with pgvector |
 | Embeddings | Ollama, `bge-m3` by default |
 | Generation | Groq, `openai/gpt-oss-120b` by default |
 | Document loading | LangChain loaders and text splitters, PyMuPDF |
@@ -80,6 +81,7 @@ flowchart TB
     M["MongoDB adapter"] -. implements .-> P1
     G["PostgreSQL adapter"] -. implements .-> P1
     Q["Qdrant adapter"] -. implements .-> P2
+    V["pgvector adapter"] -. implements .-> P2
     O["Ollama and Groq adapters"] -. implements .-> P3
 ```
 
@@ -139,6 +141,8 @@ mini-rag/
 | **Uniqueness enforced by the database** | [mongo/schema.py](src/stores/database/mongo/schema.py), [postgres/tables.py](src/stores/database/postgres/tables.py) | Concurrent uploads cannot create duplicates, even when both requests see "not found" |
 | **Idempotent writes** | `upsert`, `get_or_create` | Repeating an operation does not create duplicates |
 | **Keyset pagination** | `iter_asset_chunks` | Memory use stays flat for large documents |
+| **Multi-row inserts** | `insert_many` and pgvector `upsert` | Rows travel in one statement. Sending them separately lost rows silently on Windows with `uvicorn --reload` |
+| **Advisory lock** | `ensure_collection` (pgvector) | Workers starting together cannot collide while creating a collection |
 | **Short transactions** | PostgreSQL repositories | Each write is all-or-nothing, and no connection is held while embeddings are computed |
 | **Fail fast** | [main.py](src/main.py) | A missing service or an outdated PostgreSQL schema stops startup with a clear message |
 
@@ -170,6 +174,8 @@ Each choice had reasonable alternatives. This table records what was chosen, wha
 | **Claim stored on the asset** | A distributed lock, such as Redis | No extra service, and an abandoned claim expires | A crashed run blocks its asset for up to 30 minutes |
 | **In-process background tasks** | A task queue, such as Celery | Simple to run and enough for one instance | Work is not resumed automatically after a restart |
 | **Vector store separate from the database** | Keep vectors beside the chunks | Either side can be replaced, and the index can be rebuilt | The two can drift apart, so `index/info` reports `in_sync` |
+| **Two vector stores** | Support only one | pgvector needs no extra service to run and back up. Qdrant is a dedicated engine that can be scaled separately | Two adapters to maintain |
+| **HNSW index in pgvector** | Exact search only | Search stays fast as a project grows | Results are approximate when the index is used, and writes are slower |
 | **SSE for streaming** | WebSockets | Answers flow one way, over plain HTTP | The client cannot send messages on the same connection |
 
 ## Getting started
@@ -224,9 +230,9 @@ cp .env.example .env
 
 Then edit `.env`: use the credentials from step 2 and add your Groq API key.
 
-### 4. Create the PostgreSQL tables
+### 4. Prepare PostgreSQL
 
-Skip this step if you use MongoDB, which creates its indexes at startup.
+This creates the tables and enables pgvector. Skip it only if you use MongoDB with Qdrant.
 
 ```bash
 uv run python -m alembic upgrade head
@@ -266,7 +272,8 @@ Settings are read from `.env` by [src/helpers/config.py](src/helpers/config.py),
 | `FILE_DEFAULT_CHUNK_SIZE` | required | Bytes read at a time while saving an upload |
 | `DATABASE_BACKEND` | `MONGO` | `MONGO` or `POSTGRES` |
 | `MONGO_URL`, `MONGODB_DATABASE` | required | MongoDB connection. Must be set even when PostgreSQL is used |
-| `POSTGRES_URL` | none | Required when `DATABASE_BACKEND=POSTGRES` |
+| `POSTGRES_URL` | none | Required when `DATABASE_BACKEND=POSTGRES` or `VECTOR_DB_BACKEND=PGVECTOR` |
+| `VECTOR_DB_BACKEND` | `QDRANT` | `QDRANT` or `PGVECTOR` |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant address |
 | `QDRANT_API_KEY` | none | Must match the key in `mini-rag-docker/.env` |
 | `GROQ_API_KEY` | required | Groq API key |
@@ -281,6 +288,12 @@ Switching `DATABASE_BACKEND` does not move data. To copy a project from MongoDB 
 
 ```bash
 uv run python -m scripts.copy_mongo_to_postgres <project_id>
+```
+
+Switching `VECTOR_DB_BACKEND` does not move vectors either. Index each project again with `{"force": true}`, then check that `index/info` reports `in_sync`. When both stores hold the same project, this command compares their results:
+
+```bash
+uv run python -m scripts.compare_vectordb <project_id>
 ```
 
 ## API
@@ -379,7 +392,7 @@ uv run python -m pytest tests/contract   # against real services
 | **Unit** | Services and text handling are correct, using fakes |
 | **Contract** | Every adapter keeps the promises of its interface |
 
-Contract tests are written against the interfaces and run once per backend, so a test appears as both `[mongo]` and `[postgres]`. They cover race conditions, duplicate handling, pagination and isolation between projects.
+Contract tests are written against the interfaces and run once per backend, so a test appears as both `[mongo]` and `[postgres]`, or `[qdrant]` and `[pgvector]`. They cover race conditions, duplicate handling, pagination and isolation between projects.
 
 They never use the app's own data. MongoDB and Qdrant tests create temporary databases and collections, and PostgreSQL tests use a separate database, `minirag_contract`, which is **deleted and recreated on every run**. Tests for a service that is not running are skipped.
 
@@ -419,8 +432,7 @@ The adapter is ready when the contract tests pass.
 | Area | Status |
 | --- | --- |
 | MongoDB and PostgreSQL adapters | Complete, covered by the same contract tests |
-| Qdrant adapter | Complete, covered by contract tests |
-| pgvector adapter | In progress: the extension and schema migrations exist, but the provider cannot be selected yet |
+| Qdrant and pgvector adapters | Complete, covered by the same contract tests |
 
 Known limitations:
 

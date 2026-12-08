@@ -25,7 +25,7 @@ def register_exception_hanlders(app: FastAPI) -> None:
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"signal": ResponseEnum.VECTORDB_UNAVAILABLE.value},
-                headers={"Retry-After": retry},
+                headers={"Retry-After": "10"},
             )
         logger.error("Vector store error on %s", request.url.path, exc_info=exc)
         return JSONResponse(
@@ -36,11 +36,12 @@ def register_exception_hanlders(app: FastAPI) -> None:
     @app.exception_handler(LLMProviderError)
     async def llm_provider_error_handler(request: Request, exc: LLMProviderError):
         if isinstance(exc, ProviderUnavailableError):
+            retry = str(math.ceil(exc.retry_after)) if exc.retry_after else "10"
             logger.warning("LLM provider unavailable on %s: %s", request.url.path, exc)
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"signal": ResponseEnum.LLM_UNAVAILABLE.value},
-                headers={"Retry-After": "10"},
+                headers={"Retry-After": retry},
             )
         logger.error("LLM provider error on %s", request.url.path, exc_info=exc)
         return JSONResponse(
