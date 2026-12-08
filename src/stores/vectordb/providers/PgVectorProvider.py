@@ -106,16 +106,30 @@ class PgVectorProvider(VectorStore):
         return self._engine
 
     async def ensure_collection(self, spec: CollectionSpec) -> None:
+        if spec.distance is not DistanceMetric.COSINE:
+            raise ValueError("PgVectorProvider supports only cosine distance")
+
         table = _table(spec.name, spec.vector_size)
         async with self._errors(), self.engine.begin() as conn:
+            # two workers starting together: the second waits for the first
+            await conn.execute(
+                select(func.pg_advisory_xact_lock(func.hashtext(spec.name)))
+            )
             await conn.execute(CreateTable(table, if_not_exists=True))
+
+        info = await self.get_collection_info(spec.name)
+        if info.vector_size != spec.vector_size:
+            raise CollectionConfigMismatchError(
+                f"Collection '{spec.name}' has size={info.vector_size}; "
+                f"expected size={spec.vector_size}"
+            )
 
     async def delete_collection(self, name: str) -> None:
         async with self._errors(), self.engine.begin() as conn:
             await conn.execute(DropTable(_table(name), if_exists=True))
 
     async def get_collection_info(self, name: str) -> CollectionInfo:
-        async with self._errors(), self.engine.begin() as conn:
+        async with self._errors(), self.engine.connect() as conn:
             vector_size = await conn.scalar(
                 text(
                     "SELECT atttypmod FROM pg_attribute"
@@ -135,6 +149,23 @@ class PgVectorProvider(VectorStore):
             distance=DistanceMetric.COSINE,
             points_count=points,
         )
+
+    # ---------- data: coming in C3b ----------
+    async def upsert(self, collection: str, records: Sequence[VectorRecord]) -> None:
+        raise NotImplementedError
+
+    async def search(self, collection: str, query: SearchQuery) -> list[RetrievedChunk]:
+        raise NotImplementedError
+
+    async def delete(
+        self, collection: str, project_id: str, filter: MetadataFilter | None = None
+    ) -> None:
+        raise NotImplementedError
+
+    async def count(
+        self, collection: str, project_id: str, filter: MetadataFilter | None = None
+    ) -> int:
+        raise NotImplementedError
 
     @asynccontextmanager
     async def _errors(self) -> AsyncGenerator[None, None]:

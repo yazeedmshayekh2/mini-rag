@@ -1,5 +1,10 @@
 """Fixtures for vector store contract tests: every test runs once per vector backend."""
 
+import asyncio
+
+from src.domain.errors import DatabaseUnavailableError
+from tests.contract.conftest import prepare_postgres_test_db
+
 import uuid
 from collections.abc import AsyncIterator, Callable
 
@@ -20,18 +25,25 @@ def qdrant_store() -> VectorStore:
     return QdrantProvider(url=s.QDRANT_URL, api_key=api_key)
 
 
+def pgvector_store() -> VectorStore:
+    from src.stores.vectordb.providers.PgVectorProvider import PgVectorProvider
+
+    return PgVectorProvider(url=prepare_postgres_test_db())
+
+
 VECTOR_BACKENDS: dict[str, Callable[[], VectorStore]] = {
     "qdrant": qdrant_store,
-    # "pgvector": pgvector_store,   <- C3 adds this line
+    "pgvector": pgvector_store,
 }
 
 
 @pytest.fixture(params=list(VECTOR_BACKENDS))
 async def store(request) -> AsyncIterator[VectorStore]:
-    store = VECTOR_BACKENDS[request.param]()
     try:
+        # in a thread: preparing the Postgres test database uses asyncio.run()
+        store = await asyncio.to_thread(VECTOR_BACKENDS[request.param])
         await store.connect()
-    except VectorStoreConnectionError:
+    except VectorStoreConnectionError, DatabaseUnavailableError, OSError:
         pytest.skip(f"{request.param} is not reachable")
     yield store
     await store.close()
