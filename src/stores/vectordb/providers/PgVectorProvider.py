@@ -114,12 +114,21 @@ class PgVectorProvider(VectorStore):
             raise ValueError("PgVectorProvider supports only cosine distance")
 
         table = _table(spec.name, spec.vector_size)
+
+        vector_index = Index(
+            f"ix_{spec.name}_embedding",
+            table.c.embedding,
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        )
+
         async with self._errors(), self.engine.begin() as conn:
             # two workers starting together: the second waits for the first
             await conn.execute(
                 select(func.pg_advisory_xact_lock(func.hashtext(spec.name)))
             )
             await conn.execute(CreateTable(table, if_not_exists=True))
+            await conn.execute(CreateIndex(vector_index, if_not_exists=True))
 
         info = await self.get_collection_info(spec.name)
         if info.vector_size != spec.vector_size:
@@ -206,6 +215,9 @@ class PgVectorProvider(VectorStore):
             stmt = stmt.where(score >= query.score_threshold)
 
         async with self._errors(), self.engine.connect() as conn:
+            # keep walking the index until we have enough matching rows
+            await conn.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+
             rows = (await conn.execute(stmt)).all()
 
         return [
