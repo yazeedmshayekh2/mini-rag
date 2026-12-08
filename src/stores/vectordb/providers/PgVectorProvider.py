@@ -68,6 +68,30 @@ class PgVectorProvider(VectorStore):
         self._url = url
         self._engine: AsyncEngine | None = None
 
+    async def connect(self) -> None:
+        self._engine = make_engine(url=self._url)
+        try:
+            async with self._engine.connect() as conn:
+                ready = await conn.scalar(
+                    text(
+                        "SELECT to_regtype('vector') IS NOT NULL"
+                        " AND to_regnamespace(:schema) IS NOT NULL",
+                    ),
+                    {"schema": SCHEMA},
+                )
+
+                if not ready:
+                    await self.close()
+                    raise VectorStoreError(
+                        "pgvector is not set up: run 'alembic upgrade head'"
+                    )
+
+                logger.info("Connect to PostgresSQL (pgvector)")
+
+        except (SQLAlchemyError, OSError) as e:
+            await self.close()
+            raise VectorStoreConnectionError(f"Cannot reach PostgreSQL: {e}") from e
+
     async def close(self) -> None:
         if self._engine is not None:
             await self._engine.dispose()
@@ -80,3 +104,51 @@ class PgVectorProvider(VectorStore):
                 "PgVectorProvider is not connected; call connect() first"
             )
         return self._engine
+
+    async def ensure_collection(self, spec: CollectionSpec) -> None:
+        table = _table(spec.name, spec.vector_size)
+        async with self._errors(), self.engine.begin() as conn:
+            await conn.execute(CreateTable(table, if_not_exists=True))
+
+    async def delete_collection(self, name: str) -> None:
+        async with self._errors(), self.engine.begin() as conn:
+            await conn.execute(DropTable(_table(name), if_exists=True))
+
+    async def get_collection_info(self, name: str) -> CollectionInfo:
+        async with self._errors(), self.engine.begin() as conn:
+            vector_size = await conn.scalar(
+                text(
+                    "SELECT atttypmod FROM pg_attribute"
+                    " WHERE attrelid = to_regclass(:table)"
+                    " AND attname = 'embedding'"
+                ),
+                {"table": f'{SCHEMA}."{name}"'},
+            )
+            if vector_size is None:
+                raise CollectionNotFoundError(f"Collection '{name}' does not exist")
+
+            points = await conn.scalar(select(func.count()).select_from(_table(name)))
+
+        return CollectionInfo(
+            name=name,
+            vector_size=vector_size,
+            distance=DistanceMetric.COSINE,
+            points_count=points,
+        )
+
+    @asynccontextmanager
+    async def _errors(self) -> AsyncGenerator[None, None]:
+        """Translate Postgres errors into the vector store error family."""
+        try:
+            yield
+        except OSError as e:
+            raise VectorStoreConnectionError(f"Cannot reach PostgreSQL: {e}") from e
+        except DBAPIError as e:
+            code = getattr(e.orig, "sqlstate", None)
+            if code == UNDEFINED_TABLE:
+                raise CollectionNotFoundError(str(e.orig)) from e
+            if code == WRONG_VECTOR_SIZE:
+                raise VectorDimensionMismatchError(str(e.orig)) from e
+            if e.connection_invalidated:
+                raise VectorStoreConnectionError(str(e.orig)) from e
+            raise VectorStoreError(str(e.orig)) from e
