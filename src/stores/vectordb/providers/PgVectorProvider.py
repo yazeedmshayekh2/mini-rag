@@ -2,6 +2,7 @@ import logging
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 
+from httpx2 import query
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     Column,
@@ -192,7 +193,7 @@ class PgVectorProvider(VectorStore):
                 table.c.metadata,
                 score.label("score"),
             )
-            .where(table.c.project_id == query.project_id)
+            .where(*self._conditions(table, query.project_id, query.filter))
             .order_by(distance)
             .limit(query.limit)
         )
@@ -217,7 +218,10 @@ class PgVectorProvider(VectorStore):
     async def delete(
         self, collection: str, project_id: str, filter: MetadataFilter | None = None
     ) -> None:
-        raise NotImplementedError
+        table = _table(collection)
+        stmt = delete(table).where(*self._conditions(table, project_id, filter))
+        async with self._errors(), self.engine.begin() as conn:
+            await conn.execute(stmt)
 
     async def count(
         self, collection: str, project_id: str, filter: MetadataFilter | None = None
@@ -226,10 +230,35 @@ class PgVectorProvider(VectorStore):
         stmt = (
             select(func.count())
             .select_from(table)
-            .where(table.c.project_id == project_id)
+            .where(*self._conditions(table, project_id, filter))
         )
         async with self._errors(), self.engine.connect() as conn:
             return await conn.scalar(stmt)
+
+    @staticmethod
+    def _conditions(
+        table: Table, project_id: str, filter: MetadataFilter | None
+    ) -> list[ColumnElement[bool]]:
+        """Our small filter language -> SQL. The project is ALWAYS part of it."""
+        if not project_id:
+            raise ValueError("project_id is required for every data operation")
+
+        conditions = [table.c.project_id == project_id]
+        if filter is None:
+            return conditions
+
+        for key, value in filter.equals.items():
+            if isinstance(value, float):
+                raise ValueError(f"Exact match on float field '{key}' is not supported")
+            conditions.append(table.c.metadata.contains({key: value}))
+
+        for key, values in filter.any_of.items():
+            if not values:
+                raise ValueError(f"any_of['{key}'] must not be empty")
+            conditions.append(
+                or_(*[table.c.metadata.contains({key: v}) for v in values])
+            )
+        return conditions
 
     @asynccontextmanager
     async def _errors(self) -> AsyncGenerator[None, None]:
