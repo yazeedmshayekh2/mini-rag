@@ -2,7 +2,8 @@ import logging
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 
-from httpx2 import query
+from itertools import batched
+
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     Column,
@@ -49,6 +50,8 @@ SCHEMA = "vectors"  # our own drawer: Alembic only manages the "public" one
 # Postgres error codes we understand
 UNDEFINED_TABLE = "42P01"
 WRONG_VECTOR_SIZE = "22000"
+
+ROWS_PER_INSERT = 500
 
 
 def _table(name: str, vector_size: int | None = None) -> Table:
@@ -178,7 +181,8 @@ class PgVectorProvider(VectorStore):
         )
 
         async with self._errors(), self.engine.begin() as conn:  # all, or none
-            await conn.execute(save, rows)
+            for batch in batched(rows, ROWS_PER_INSERT):
+                await conn.execute(save.values(list(batch)))
 
     async def search(self, collection: str, query: SearchQuery) -> list[RetrievedChunk]:
         table = _table(collection)

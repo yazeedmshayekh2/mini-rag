@@ -1,3 +1,5 @@
+from itertools import batched
+
 from collections.abc import AsyncIterator, Sequence
 
 from sqlalchemy import delete, insert, select
@@ -9,6 +11,8 @@ from src.domain.repositories import ChunkRepository
 from .mappers import chunk_from_row, chunk_to_values, to_uuid
 from .tables import ChunkRow
 
+ROWS_PER_INSERT = 500
+
 
 class PostgresChunkRepository(ChunkRepository):
     def __init__(self, sessions: async_sessionmaker[AsyncSession]):
@@ -19,9 +23,10 @@ class PostgresChunkRepository(ChunkRepository):
             return 0
 
         async with self._sessions.begin() as session:
-            await session.execute(
-                insert(ChunkRow), [chunk_to_values(c) for c in chunks]
-            )
+            for batch in batched(chunks, ROWS_PER_INSERT):
+                await session.execute(
+                    insert(ChunkRow).values([chunk_to_values(c) for c in batch])
+                )
         return len(chunks)
 
     async def iter_asset_chunks(

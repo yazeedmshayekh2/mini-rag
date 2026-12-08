@@ -31,6 +31,15 @@ class VectorDBProviderFactory:
                     upsert_batch_size=s.QDRANT_UPSERT_BATCH_SIZE,
                 )
 
+            case VectorDBProvider.PGVECTOR:
+                from .providers.PgVectorProvider import PgVectorProvider
+
+                if not s.POSTGRES_URL:
+                    raise ValueError(
+                        "VECTOR_DB_BACKEND=PGVECTOR needs POSTGRES_URL in .env"
+                    )
+                return PgVectorProvider(url=s.POSTGRES_URL)
+
             case _:
                 raise ValueError(
                     f"Unsupported vector DB backend: {s.VECTOR_DB_BACKEND}"
