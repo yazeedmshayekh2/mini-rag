@@ -20,7 +20,6 @@ def register_exception_hanlders(app: FastAPI) -> None:
     @app.exception_handler(VectorStoreError)  # also catches every subclass
     async def vector_store_error_hanlder(request: Request, exc: VectorStoreError):
         if isinstance(exc, VectorStoreConnectionError):
-            retry = str(math.ceil(exc.retry_after)) if exc.retry_after else "10"
             logger.warning("Vector store unavailable on %s: %s", request.url.path, exc)
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
