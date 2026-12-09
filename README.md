@@ -438,7 +438,7 @@ Known limitations:
 
 - There is no authentication. Do not expose the API publicly as it is.
 - Indexing runs inside the API process. If the process stops during a run, the asset stays `indexing` and can be claimed again after 30 minutes.
-- Losing the database while the app is running currently returns a plain `500` instead of a `503`. This includes pgvector setups, where both share one server.
+- Losing MongoDB while the app is running currently returns a plain `500` instead of a `503`. PostgreSQL returns `503`.
 
 ## License
 
