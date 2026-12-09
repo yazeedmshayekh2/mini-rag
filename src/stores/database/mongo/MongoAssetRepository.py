@@ -12,6 +12,8 @@ from src.models.enums.IndexStatusEnum import IndexStatusEnum
 from .mappers import asset_from_doc, asset_to_doc, to_oid
 from .schema import ASSETS
 
+from .errors import translate_connection_errors
+
 ERROR_MAX_CHARS = 500  # never store huge tracebacks
 
 
@@ -25,6 +27,7 @@ def _broken_rule(e: DuplicateKeyError) -> UniqueRule | None:
     return None
 
 
+@translate_connection_errors
 class MongoAssetRepository(AssetRepository):
     def __init__(self, db: AsyncDatabase):
         self.collection = db[ASSETS]

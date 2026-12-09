@@ -1,3 +1,5 @@
+from .session import SafeSessions, make_engine, make_session_factory
+
 from pathlib import Path
 
 from alembic.runtime.migration import MigrationContext
@@ -28,6 +30,7 @@ class PostgresDatabase(Database):
 
     # ---------- lifecycle ----------
     async def connect(self) -> None:
+        self._sessions = SafeSessions(make_session_factory(self._engine))
         self._engine = make_engine(self._url)
         try:
             async with self._engine.connect() as conn:
