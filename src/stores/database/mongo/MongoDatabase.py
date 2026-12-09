@@ -20,7 +20,11 @@ class MongoDatabase(Database):
 
     # ---------- lifecycle ----------
     async def connect(self) -> None:
-        self._client = AsyncMongoClient(self._url, tz_aware=True)
+        self._client = AsyncMongoClient(
+            self._url,
+            tz_aware=True,
+            serverSelectionTimeoutMS=5_000,  # give up after 5 s, not the default 30 s
+        )
         try:
             await self._client.admin.command("ping")
         except PyMongoError as e:

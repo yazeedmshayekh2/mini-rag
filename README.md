@@ -137,6 +137,7 @@ mini-rag/
 | Pattern | Where | Why |
 | --- | --- | --- |
 | **Exception translation** | [constraints.py](src/stores/database/postgres/constraints.py), [helpers/errors.py](src/helpers/errors.py) | Driver errors become domain errors, then HTTP statuses |
+| **Decorator** | `SafeSessions` in [postgres/session.py](src/stores/database/postgres/session.py), `@translate_connection_errors` in [mongo/errors.py](src/stores/database/mongo/errors.py) | Losing the database at runtime becomes `DatabaseUnavailableError` in every repository method, without a `try` in each one |
 | **Atomic compare-and-set** | `try_claim_indexing` | Checking and claiming are one operation, so only one worker can index an asset |
 | **Uniqueness enforced by the database** | [mongo/schema.py](src/stores/database/mongo/schema.py), [postgres/tables.py](src/stores/database/postgres/tables.py) | Concurrent uploads cannot create duplicates, even when both requests see "not found" |
 | **Idempotent writes** | `upsert`, `get_or_create` | Repeating an operation does not create duplicates |
@@ -376,8 +377,9 @@ Application errors carry a `signal` from [ResponseEnums.py](src/models/enums/Res
 | `404` | `project_not_found`, `asset_not_found`, `no_files_to_process`, `no_file_found_with_this_id` |
 | `409` | `duplicate_resource`, with the broken `rule` |
 | `422` | Request validation errors, in FastAPI's standard format |
+| `500` | `vectordb_error` |
 | `502` | `llm_error` |
-| `503` | `llm_unavailable`, with a `Retry-After` header |
+| `503` | `database_unavailable`, `vectordb_unavailable`, `llm_unavailable`, with a `Retry-After` header |
 
 ## Testing
 
@@ -438,7 +440,6 @@ Known limitations:
 
 - There is no authentication. Do not expose the API publicly as it is.
 - Indexing runs inside the API process. If the process stops during a run, the asset stays `indexing` and can be claimed again after 30 minutes.
-- Losing MongoDB while the app is running currently returns a plain `500` instead of a `503`. PostgreSQL returns `503`.
 
 ## License
 

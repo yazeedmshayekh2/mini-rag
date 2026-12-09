@@ -9,7 +9,10 @@ from src.domain.repositories import ChunkRepository
 from .mappers import chunk_from_doc, chunk_to_doc, to_oid
 from .schema import CHUNKS
 
+from .errors import translate_connection_errors
 
+
+@translate_connection_errors
 class MongoChunkRepository(ChunkRepository):
     def __init__(self, db: AsyncDatabase, batch_size: int = 100):
         self.collection = db[CHUNKS]

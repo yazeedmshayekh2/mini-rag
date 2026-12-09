@@ -7,7 +7,10 @@ from src.domain.repositories import ProjectRepository
 from .mappers import project_from_doc, project_to_doc
 from .schema import PROJECTS
 
+from .errors import translate_connection_errors
 
+
+@translate_connection_errors
 class MongoProjectRepository(ProjectRepository):
     def __init__(self, db: AsyncDatabase):
         self.collection = db[PROJECTS]
