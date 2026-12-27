@@ -1,9 +1,15 @@
+import asyncio
+
+from src.stores.vectordb.KeywordSearchInterface import KeywordSearch
+from .fusion import reciprocal_rank_fusion
+
 import logging
 
 from src.stores.llm.LLMEnums import DocumentType
 from src.stores.llm.LLMInterace import EmbeddingProvider
 from src.stores.vectordb.VectorDBInterface import VectorStore
 from src.stores.vectordb.VectorDBSchemas import (
+    KeywordQuery,
     MetadataFilter,
     RetrievedChunk,
     SearchQuery,
@@ -23,6 +29,7 @@ class RetrievalService:
         embedder: EmbeddingProvider,
         vector_store: VectorStore,
         collection: str,
+        keyword_search: KeywordSearch | None = None,
         default_top_k: int = 5,
         score_threshold: float | None = None,
         overfetch_factor: int = 3,
@@ -31,6 +38,7 @@ class RetrievalService:
         self.embedder = embedder
         self.vector_store = vector_store
         self.collection = collection
+        self.keyword_search = keyword_search  # None -> meaning only (e.g. Qdrant)
         self.default_top_k = default_top_k
         self.score_threshold = score_threshold
         self.overfetch_factor = overfetch_factor
@@ -60,16 +68,33 @@ class RetrievalService:
         )
 
         k = top_k or self.default_top_k
-        candidates = await self.vector_store.search(
+        limit = min(k * self.overfetch_factor, self.max_candidates)
+        by_meaning = self.vector_store.search(
             self.collection,
             SearchQuery(
                 project_id=str(project_id),
                 vector=vector,
-                limit=min(k * self.overfetch_factor, self.max_candidates),
+                limit=limit,
                 score_threshold=self.score_threshold,
                 filter=metadata_filter,
             ),
         )
+
+        if self.keyword_search is None:
+            candidates = await by_meaning
+        else:
+            by_words = self.keyword_search.keyword_search(
+                self.collection,
+                KeywordQuery(
+                    project_id=str(project_id),
+                    text=query,
+                    limit=limit,
+                    filter=metadata_filter,
+                ),
+            )
+            meaning, words = await asyncio.gather(by_meaning, by_words)
+            candidates = reciprocal_rank_fusion(meaning, words)
+
         unique = self._dedupe(candidates)
         chunks = unique[:k]
 

@@ -7,8 +7,11 @@ method, every fake fails to instantiate, so tests can't silently drift from the 
 
 from collections.abc import AsyncIterator
 
+
 from src.stores.llm.LLMEnums import MessageRole
-from src.stores.llm.LLMInterace import GenerationProvider
+from src.stores.llm.LLMInterace import EmbeddingProvider, GenerationProvider
+from src.stores.vectordb.KeywordSearchInterface import KeywordSearch
+from src.stores.vectordb.VectorDBInterface import VectorStore
 from src.stores.vectordb.VectorDBSchemas import RetrievedChunk
 
 
@@ -69,3 +72,43 @@ class FakeRetrieval:
         asset_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         return self.chunks
+
+
+class FakeEmbedder(EmbeddingProvider):
+    """Every text becomes the same tiny vector: retrieval tests don't need real meaning."""
+
+    def set_embedding_model(self, model_id: str, embedding_size: int) -> None:
+        pass
+
+    async def embed_text(self, texts, document_type=None) -> list[list[float]]:
+        return [[1.0, 0.0, 0.0] for _ in texts]
+
+    async def close(self) -> None:
+        pass
+
+
+class FakeSearch(VectorStore, KeywordSearch):
+    """Returns scripted rankings and records the queries it was asked."""
+
+    def __init__(self, meaning: list[RetrievedChunk], words: list[RetrievedChunk]):
+        self.meaning = meaning
+        self.words = words
+        self.queries: list = []
+
+    async def search(self, collection, query):
+        self.queries.append(query)
+        return self.meaning
+
+    async def keyword_search(self, collection, query):
+        self.queries.append(query)
+        return self.words
+
+    # not used by retrieval
+    async def connect(self): ...
+    async def close(self): ...
+    async def ensure_collection(self, spec): ...
+    async def get_collection_info(self, name): ...
+    async def delete_collection(self, name): ...
+    async def upsert(self, collection, records): ...
+    async def delete(self, collection, project_id, filter=None): ...
+    async def count(self, collection, project_id, filter=None): ...
