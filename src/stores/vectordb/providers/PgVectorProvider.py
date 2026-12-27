@@ -149,6 +149,18 @@ class PgVectorProvider(VectorStore, KeywordSearch):
             await conn.execute(CreateIndex(vector_index, if_not_exists=True))
             await conn.execute(CreateIndex(words_index, if_not_exists=True))  # new
 
+            missing_cards = await conn.scalar(
+                select(func.count()).where(table.c.search_vector.is_(None))
+            )
+
+            if missing_cards:
+                logger.warning(
+                    "Collection '%s' has %d chunks without a word index: "
+                    "re-index them with force to use keyword search",
+                    spec.name,
+                    missing_cards,
+                )
+
         info = await self.get_collection_info(spec.name)
         if info.vector_size != spec.vector_size:
             raise CollectionConfigMismatchError(

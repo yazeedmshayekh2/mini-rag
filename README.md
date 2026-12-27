@@ -23,7 +23,7 @@ The project is also a study in software architecture: the database, the vector s
 
 - **Ingestion:** `.txt` and `.pdf` uploads, with duplicate files detected by content hash
 - **Indexing:** runs in the background, reports its progress, and isolates failures per file
-- **Retrieval:** semantic search per project, optionally limited to specific files, with repeated text removed
+- **Retrieval:** hybrid search per project: chunks close in meaning and chunks sharing the question's exact words, merged with Reciprocal Rank Fusion. It can be limited to specific files, and repeated text is removed
 - **Answers:** grounded in the retrieved text, with citations checked against the real sources and an explicit "not found" result
 - **Streaming:** answers over Server-Sent Events (SSE)
 - **Interchangeable database:** MongoDB or PostgreSQL, chosen by `DATABASE_BACKEND`
@@ -33,7 +33,7 @@ The project is also a study in software architecture: the database, the vector s
 | --- | --- |
 | API | FastAPI, Uvicorn, Pydantic |
 | Database | MongoDB (PyMongo async) or PostgreSQL 18 (SQLAlchemy 2 async, asyncpg, Alembic) |
-| Vector store | Qdrant, or PostgreSQL with pgvector |
+| Vector store | Qdrant, or PostgreSQL with pgvector and full-text search |
 | Embeddings | Ollama, `bge-m3` by default |
 | Generation | Groq, `openai/gpt-oss-120b` by default |
 | Document loading | LangChain loaders and text splitters, PyMuPDF |
@@ -57,7 +57,7 @@ flowchart LR
 | **Upload** | The file is saved to disk and recorded as an *asset*. The same content uploaded again to a project returns the existing asset. |
 | **Process** | The file is split into overlapping *chunks*, which are stored in the database. The asset becomes `pending`. |
 | **Index** | Chunks are read page by page, embedded, and written to the vector store. The asset becomes `indexed` or `failed`. |
-| **Answer** | The question is embedded, the nearest chunks are retrieved, and the LLM answers from those chunks only. |
+| **Answer** | The question is embedded, and two searches run at the same time: by meaning (nearest vectors) and by exact words (full-text). Their rankings are merged, and the LLM answers from the best chunks only. |
 
 The database is the source of truth. The vector store is derived data and can be rebuilt from the chunks at any time.
 
@@ -74,7 +74,7 @@ flowchart TB
     subgraph P["Ports (interfaces)"]
         direction LR
         P1["Project, Asset and<br/>Chunk repositories"]
-        P2["VectorStore"]
+        P2["VectorStore<br/>KeywordSearch (optional)"]
         P3["EmbeddingProvider<br/>GenerationProvider"]
     end
 
@@ -90,6 +90,23 @@ Three rules keep the layers separate:
 1. **The domain imports no database driver.** Nothing in `src/domain/` knows about PyMongo or SQLAlchemy.
 2. **Ids are opaque strings outside the adapters.** `ObjectId` and `UUID` are converted only in each adapter's `mappers.py`.
 3. **Driver errors are translated by the adapters.** A duplicate key in MongoDB and a broken constraint in PostgreSQL both become the same `DuplicateError`.
+
+`KeywordSearch` is a separate, optional port. pgvector implements it beside `VectorStore`, and Qdrant does not, so with Qdrant the app searches by meaning only.
+
+### Hybrid search
+
+```mermaid
+flowchart LR
+    Q[Question] --> M["Search by meaning<br/>VectorStore.search"]
+    Q --> W["Search by words<br/>KeywordSearch.keyword_search"]
+    M --> F["Merge by rank<br/>Reciprocal Rank Fusion"]
+    W --> F
+    F --> D[Remove duplicate text<br/>keep top_k]
+```
+
+Meaning search finds chunks that say the same thing in other words, or in another language. Word search finds exact terms that embeddings blur, such as names, codes and acronyms (`INV-2024-0042`, `RMSE`).
+
+The two scores have different scales, so they are not added together. Each chunk gets `1 / (60 + rank)` points from each list it appears in, and the totals decide the order. A chunk ranked high by both searches wins.
 
 ### Project structure
 
@@ -131,6 +148,8 @@ mini-rag/
 | **Factory** | [DatabaseProviderFactory.py](src/stores/database/DatabaseProviderFactory.py) and its vector store and LLM equivalents | A setting selects the implementation, and database and vector store drivers are imported only when chosen |
 | **Dependency Injection** | [dependencies.py](src/dependencies.py) | Services receive interfaces, so tests can pass fakes |
 | **Service layer** | [services/](src/services/) | Indexing, retrieval and answering logic knows nothing about HTTP |
+| **Interface Segregation** | [KeywordSearchInterface.py](src/stores/vectordb/KeywordSearchInterface.py) | Only stores that can search by words implement `KeywordSearch`; Qdrant is not forced to |
+| **Capability check** | `keyword_search_for` in [dependencies.py](src/dependencies.py) | Hybrid search is used when the store implements `KeywordSearch`, not when a backend name matches |
 
 ### Reliability
 
@@ -144,6 +163,7 @@ mini-rag/
 | **Keyset pagination** | `iter_asset_chunks` | Memory use stays flat for large documents |
 | **Multi-row inserts** | `insert_many` and pgvector `upsert` | Rows travel in one statement. Sending them separately lost rows silently on Windows with `uvicorn --reload` |
 | **Advisory lock** | `ensure_collection` (pgvector) | Workers starting together cannot collide while creating a collection |
+| **Additive schema upgrade** | `ensure_collection` (pgvector) | Tables made by an older version get the `search_vector` column and its GIN index with `ADD COLUMN IF NOT EXISTS`. Rows without a word index are reported at startup |
 | **Short transactions** | PostgreSQL repositories | Each write is all-or-nothing, and no connection is held while embeddings are computed |
 | **Fail fast** | [main.py](src/main.py) | A missing service or an outdated PostgreSQL schema stops startup with a clear message |
 
@@ -154,6 +174,9 @@ mini-rag/
 | **One collection per embedding model** | Vectors from different models are never mixed |
 | **Project id required on every vector operation** | One project cannot retrieve another project's data |
 | **Over-fetch, then remove duplicates** | Repeated text does not use up the places in the result |
+| **Hybrid retrieval with Reciprocal Rank Fusion** | Exact terms are found as well as meaning, and the merge needs no score calibration |
+| **Same normalisation for text and question** | Arabic letter forms, diacritics and Arabic-Indic digits match on both sides, for embeddings and for full-text search |
+| **Common words removed from the question** | Words like "what" and "the" would otherwise match almost every chunk. The stored index keeps them, so the list can change without re-indexing |
 | **Citation verification** | Only citations that match a retrieved source are returned as citations |
 | **Explicit no-answer path** | The model can say the documents do not contain the answer |
 | **Document text treated as data** | The prompt delimits sources and tells the model to ignore instructions inside them, which reduces the risk of prompt injection |
@@ -178,6 +201,12 @@ Each choice had reasonable alternatives. This table records what was chosen, wha
 | **Two vector stores** | Support only one | pgvector needs no extra service to run and back up. Qdrant is a dedicated engine that can be scaled separately | Two adapters to maintain |
 | **HNSW index in pgvector** | Exact search only | Search stays fast as a project grows | Results are approximate when the index is used, and writes are slower |
 | **SSE for streaming** | WebSockets | Answers flow one way, over plain HTTP | The client cannot send messages on the same connection |
+| **Hybrid search** | Meaning search only | Names, codes and acronyms are found even when embeddings blur them | Not better for every question: a word that appears in many chunks can push a better chunk out. Changes should be judged on an evaluation set |
+| **Merge by rank (RRF)** | Add or weight the two scores | Cosine similarity and full-text rank have different scales; ranks need no tuning | The `score` in results is the RRF total, not a similarity |
+| **`KeywordSearch` as a separate port** | Add `keyword_search` to `VectorStore` | Qdrant has no ranked full-text search, and would have to fake one | Qdrant searches by meaning only |
+| **Merge in the service, in Python** | One SQL query that searches and merges | Works with any store and is unit-tested without a database | Two queries instead of one, run at the same time |
+| **`simple` text search configuration** | PostgreSQL's `english` or `arabic` stemmers | Chunks mix Arabic and English, and exact terms are the point of word search | No stemming: "payment" does not match "pay", and "الكتاب" does not match "كتاب". Meaning search covers those |
+| **Common words removed in Python, from the question only** | Stop words in the stored index | The list can change without re-indexing | A small hand-written list for English and Arabic |
 
 ## Getting started
 
@@ -282,7 +311,9 @@ Settings are read from `.env` by [src/helpers/config.py](src/helpers/config.py),
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama address |
 | `EMBEDDING_MODEL_ID`, `EMBEDDING_MODEL_SIZE` | `bge-m3`, `1024` | Changing the model creates a new collection, so projects must be indexed again |
 | `RETRIEVAL_TOP_K` | `5` | Chunks returned when a request does not set `top_k` |
-| `RETRIEVAL_SCORE_THRESHOLD` | none | Minimum similarity score |
+| `RETRIEVAL_SCORE_THRESHOLD` | none | Minimum similarity score. Applied to the meaning search, before the merge |
+| `RETRIEVAL_OVERFETCH_FACTOR` | `3` | Each search fetches `top_k` × this many candidates, before duplicates are removed |
+| `HYBRID_SEARCH_ENABLED` | `true` | Also search by exact words, when the vector store supports it (pgvector). The startup log shows `Search mode: hybrid` or `meaning only` |
 | `RAG_CONTEXT_MAX_CHARS` | `6000` | Maximum characters of source text sent to the LLM |
 
 Switching `DATABASE_BACKEND` does not move data. To copy a project from MongoDB to PostgreSQL, run this command and then index the project again:
@@ -297,6 +328,12 @@ Switching `VECTOR_DB_BACKEND` does not move vectors either. Index each project a
 uv run python -m scripts.compare_vectordb <project_id>
 ```
 
+pgvector tables created before hybrid search get the word index column at startup, but their existing rows stay empty, and the log warns about them. Index the project again with `{"force": true}` to fill them. To compare meaning-only and hybrid results on the same questions:
+
+```bash
+uv run python -X utf8 -m scripts.compare_hybrid <project_id> ["question" ...]
+```
+
 ## API
 
 All endpoints are under `/api/v1`. A `project_id` contains only letters and digits.
@@ -308,7 +345,7 @@ All endpoints are under `/api/v1`. A `project_id` contains only letters and digi
 | `POST` | `/data/process/{project_id}` | Split files into chunks |
 | `POST` | `/nlp/index/push/{project_id}` | Start indexing in the background (`202`) |
 | `GET` | `/nlp/index/info/{project_id}` | Indexing progress and failed files |
-| `POST` | `/nlp/index/search/{project_id}` | Semantic search |
+| `POST` | `/nlp/index/search/{project_id}` | Search: hybrid with pgvector, meaning only with Qdrant |
 | `POST` | `/nlp/answer/{project_id}` | Answer with citations |
 | `POST` | `/nlp/answer/stream/{project_id}` | The same answer as an SSE stream |
 
@@ -346,7 +383,7 @@ All endpoints are under `/api/v1`. A `project_id` contains only letters and digi
     {
       "number": 1,
       "chunk_id": "019a0b1c-0000-7000-8000-000000000000",
-      "score": 0.7312,
+      "score": 0.0325,
       "text": "...",
       "asset_name": "aB3dE5fG7hJ9_notes.pdf",
       "chunk_order": 12,
@@ -357,6 +394,8 @@ All endpoints are under `/api/v1`. A `project_id` contains only letters and digi
 ```
 
 When the documents do not contain the answer, `answerable` is `false` and the signal is `answer_not_found`.
+
+The meaning of `score` depends on the search mode. With hybrid search it is the RRF total, at most about `0.033` (first in both searches). With meaning only it is the cosine similarity, from `0` to `1`. Compare scores only within one response.
 
 ### Stream events
 
@@ -394,7 +433,7 @@ uv run python -m pytest tests/contract   # against real services
 | **Unit** | Services and text handling are correct, using fakes |
 | **Contract** | Every adapter keeps the promises of its interface |
 
-Contract tests are written against the interfaces and run once per backend, so a test appears as both `[mongo]` and `[postgres]`, or `[qdrant]` and `[pgvector]`. They cover race conditions, duplicate handling, pagination and isolation between projects.
+Contract tests are written against the interfaces and run once per backend, so a test appears as both `[mongo]` and `[postgres]`, or `[qdrant]` and `[pgvector]`. They cover race conditions, duplicate handling, pagination and isolation between projects. The `KeywordSearch` contract runs only for the stores listed in `KEYWORD_BACKENDS` in [test_keyword_search.py](tests/contract/vectorstore/test_keyword_search.py), currently pgvector.
 
 They never use the app's own data. MongoDB and Qdrant tests create temporary databases and collections, and PostgreSQL tests use a separate database, `minirag_contract`, which is **deleted and recreated on every run**. Tests for a service that is not running are skipped.
 
@@ -425,7 +464,7 @@ Autogenerate cannot detect everything. It sees a renamed column as a drop and an
 
 The adapter is ready when the contract tests pass.
 
-**Add a vector store:** implement `VectorStore`, then extend `VectorDBProvider`, `VectorDBProviderFactory` and `VECTOR_BACKENDS` in [tests/contract/vectorstore/conftest.py](tests/contract/vectorstore/conftest.py) in the same way.
+**Add a vector store:** implement `VectorStore`, then extend `VectorDBProvider`, `VectorDBProviderFactory` and `VECTOR_BACKENDS` in [tests/contract/vectorstore/conftest.py](tests/contract/vectorstore/conftest.py) in the same way. If it can rank chunks by exact words, also implement `KeywordSearch` and add it to `KEYWORD_BACKENDS`; hybrid search then turns on without other changes.
 
 **Add an LLM provider:** implement `EmbeddingProvider`, `GenerationProvider` or both, then extend `LLMProvider` and `LLMProviderFactory`. There are no contract tests for LLM providers yet.
 
@@ -435,10 +474,13 @@ The adapter is ready when the contract tests pass.
 | --- | --- |
 | MongoDB and PostgreSQL adapters | Complete, covered by the same contract tests |
 | Qdrant and pgvector adapters | Complete, covered by the same contract tests |
+| Hybrid search | pgvector only. Qdrant searches by meaning only |
 
 Known limitations:
 
 - There is no authentication. Do not expose the API publicly as it is.
+- There is no evaluation set yet, so hybrid search was checked on example questions, not measured. On one of them ("Lasso") it ranked a weaker chunk higher.
+- Word search does no stemming, and its list of common words is small and hand-written.
 - Indexing runs inside the API process. If the process stops during a run, the asset stays `indexing` and can be claimed again after 30 minutes.
 
 ## License
