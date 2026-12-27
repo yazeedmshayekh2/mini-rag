@@ -16,6 +16,8 @@ from src.services.PromptBuilder import PromptBuilder
 from src.domain.repositories import AssetRepository, ChunkRepository, ProjectRepository
 from src.stores.database.DatabaseInterface import Database
 
+from src.stores.vectordb.KeywordSearchInterface import KeywordSearch
+
 
 # ---------- app-scoped singletons (created once in lifespan) ----------
 def get_vector_store(request: Request) -> VectorStore:
@@ -94,6 +96,15 @@ def get_indexing_service(
     )
 
 
+def keyword_search_for(
+    vector_store: VectorStore, enabled: bool
+) -> KeywordSearch | None:
+    """The word search, if it is turned on AND this vector store can do it."""
+    if enabled and isinstance(vector_store, KeywordSearch):
+        return vector_store
+    return None
+
+
 def get_retrieval_service(
     embedder: EmbeddingDep,
     vector_store: VectorStoreDep,
@@ -103,6 +114,7 @@ def get_retrieval_service(
     return RetrievalService(
         embedder=embedder,
         vector_store=vector_store,
+        keyword_search=keyword_search_for(vector_store, settings.HYBRID_SEARCH_ENABLED),
         collection=collection,
         default_top_k=settings.RETRIEVAL_TOP_K,
         score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
