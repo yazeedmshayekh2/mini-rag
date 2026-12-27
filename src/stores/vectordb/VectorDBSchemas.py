@@ -61,3 +61,13 @@ class CollectionInfo:
     vector_size: int
     distance: DistanceMetric
     points_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class KeywordQuery:
+    """Like SearchQuery, but with words instead of a vector."""
+
+    project_id: str
+    text: str
+    limit: int = 5
+    filter: MetadataFilter | None = None

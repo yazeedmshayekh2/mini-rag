@@ -1,6 +1,9 @@
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 
+from .dependencies import keyword_search_for
+
+
 from fastapi import FastAPI
 
 from .helpers.config import get_settings
@@ -57,6 +60,9 @@ async def lifespan(app: FastAPI):
         await vector_store.ensure_collection(spec)  # fails fast on size/metric mismatch
         app.state.vector_store = vector_store
         app.state.chunks_collection = spec.name
+
+        hybrid = keyword_search_for(vector_store, settings.HYBRID_SEARCH_ENABLED)
+        logger.info("Search mode: %s", "hybrid" if hybrid else "meaning only")
 
         logger.info("Startup complete: collection '%s'", spec.name)
         yield

@@ -177,6 +177,7 @@ async def test_claim_moves_asset_to_indexing(assets, project_id):
 async def test_live_claim_cannot_be_taken_twice(assets, project_id):
     asset_id = await create_asset(assets, project_id)
     await assets.try_claim_indexing(asset_id, "col")
+    await asyncio.sleep(0.01)  # the clock must move, or the claim is not "older"
 
     assert await assets.try_claim_indexing(asset_id, "col") is False
 

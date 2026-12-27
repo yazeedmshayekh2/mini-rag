@@ -43,3 +43,22 @@ def detect_language(text: str, arabic_ratio: float = 0.3) -> Language:
     if arabic + latin == 0:
         return Language.EN
     return Language.AR if arabic / (arabic + latin) >= arabic_ratio else Language.EN
+
+
+_PUNCTUATION = ".,;:!?؟،؛\"'()[]"
+_STOPWORDS = frozenset(
+    normalize_for_embedding(
+        "a an the is are was were be do does did of in on at to for from by with"
+        " and or not what which who when where why how this that it its as can"
+        " ما ماذا من هو هي هل في على إلى عن مع أو و كم كيف متى أين لماذا هذا هذه"
+    ).split()
+)
+
+
+def remove_stopwords(text: str) -> str:
+    """Drop words found in almost every text. Expects normalised text."""
+    return " ".join(
+        word
+        for word in text.split()
+        if word.strip(_PUNCTUATION).casefold() not in _STOPWORDS
+    )

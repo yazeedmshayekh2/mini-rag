@@ -30,6 +30,8 @@ class Settings(BaseSettings):
 
     POSTGRES_URL: str | None = None  # required only when DATABASE_BACKEND=POSTGRES
 
+    HYBRID_SEARCH_ENABLED: bool = True  # also search by words, when the store can
+
     GENERATION_BACKEND: LLMProvider = LLMProvider.GROQ
     EMBEDDING_BACKEND: LLMProvider = LLMProvider.OLLAMA
 

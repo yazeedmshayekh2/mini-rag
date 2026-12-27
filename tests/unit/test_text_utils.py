@@ -1,7 +1,11 @@
 import pytest
 
 from src.stores.llm.LLMEnums import Language
-from src.stores.llm.text_utils import detect_language, normalize_for_embedding
+from src.stores.llm.text_utils import (
+    detect_language,
+    normalize_for_embedding,
+    remove_stopwords,
+)
 
 
 @pytest.mark.parametrize(
@@ -42,3 +46,16 @@ def test_normalization_is_idempotent():
     doing it twice must change nothing, or the two sides drift apart."""
     once = normalize_for_embedding("أَهْلاً بِكُمْ فِي ٢٠٢٦ — KV Cache")
     assert normalize_for_embedding(once) == once
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        ("What is the Gini impurity?", "Gini impurity?"),
+        ("ما هي قيمه الفاتوره؟", "قيمه الفاتوره؟"),
+        ("Find A-12", "Find A-12"),  # a code stays whole, even with an "a" in it
+        ("What is it?", ""),  # only small words: nothing left
+    ],
+)
+def test_remove_stopwords(question, expected):
+    assert remove_stopwords(question) == expected
